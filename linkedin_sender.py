@@ -1,0 +1,1010 @@
+import re
+import time, random, subprocess, json
+from pathlib import Path
+from playwright.sync_api import Page, Frame, TimeoutError as PlaywrightTimeout
+
+
+def human_delay(min_s=1.0, max_s=3.5):
+    time.sleep(random.uniform(min_s, max_s))
+
+
+def copy_to_clipboard(text: str):
+    subprocess.run(['pbcopy'], input=text.encode('utf-8'), check=True)
+
+
+def dismiss_popups(page: Page):
+    try:
+        close = page.wait_for_selector(
+            'button[aria-label="Dismiss"], button.artdeco-modal__dismiss, [aria-label="Close"]',
+            timeout=2000
+        )
+        if close and close.is_visible():
+            close.click()
+            human_delay(0.5, 1.0)
+    except Exception:
+        pass
+
+
+def close_all_chats(page: Page):
+    """Закрывает все открытые чаты во ВСЕХ фреймах.
+
+    Раньше вызывался только для главного документа (page.evaluate), а оверлей
+    чата LinkedIn живёт внутри /preload/ фрейма — поэтому не закрывалось
+    вообще ничего. Чат предыдущего человека висел весь прогон, и проверка
+    принадлежности чата затем блокировала отправку всем следующим.
+    """
+    close_js = """
+        (function(){
+            var closed = 0;
+            function click(b){
+                if (b && b.offsetParent !== null) { try { b.click(); closed++; } catch(e){} }
+            }
+            var sels = [
+                'button[aria-label="Close your conversation"]',
+                'button[aria-label*="Close conversation"]',
+                'button[aria-label="Dismiss"]',
+                '.msg-overlay-bubble-header__controls button:last-child',
+                'button.msg-overlay-bubble-header__control--close',
+                '.msg-overlay-list-bubble__close-btn',
+            ];
+            sels.forEach(function(sel){
+                document.querySelectorAll(sel).forEach(click);
+            });
+            // Классы хэшированные — добираем по смыслу aria-label
+            document.querySelectorAll('button').forEach(function(b){
+                var l = (b.getAttribute('aria-label') || '').toLowerCase();
+                if (!l) return;
+                if (l.indexOf('close') >= 0 &&
+                    (l.indexOf('conversation') >= 0 || l.indexOf('message') >= 0 ||
+                     l.indexOf('chat') >= 0 || l.indexOf('compose') >= 0)) click(b);
+            });
+            return closed;
+        })()
+    """
+    has_editor_js = ("!!document.querySelector('.msg-form__contenteditable, "
+                     "div[contenteditable=\"true\"][role=\"textbox\"]')")
+
+    try:
+        for _ in range(4):
+            for frame in page.frames:
+                try:
+                    frame.evaluate(close_js)
+                except Exception:
+                    continue
+
+            still_open = False
+            for frame in page.frames:
+                try:
+                    if frame.evaluate(has_editor_js):
+                        still_open = True
+                        break
+                except Exception:
+                    continue
+            if not still_open:
+                return
+
+            page.keyboard.press("Escape")
+            time.sleep(0.4)
+    except Exception:
+        pass
+
+
+_FORBIDDEN_FRAME_MARKERS = ("/preload/", "_bprMode")
+
+
+def get_msg_frame(page: Page) -> Frame | None:
+    """Фрейм с полем ввода чата.
+
+    /preload/ раньше исключался безусловно — оказалось, LinkedIn рендерит
+    через него не только зависшие чужие чаты, но и вообще ЛЮБОЙ чат, включая
+    только что открытый легитимный. Из-за жёсткого исключения бот перестал
+    находить композер вообще у всех подряд (100% отказов за один прогон,
+    включая настоящего 1st-degree контакта). Теперь /preload/ — просто
+    низкий приоритет при выборе, а не запрет; правильность чата проверяет
+    _chat_belongs_to() уже ПОСЛЕ того, как фрейм найден.
+    """
+    ordinary, forbidden = [], []
+    for frame in page.frames:
+        try:
+            has_input = frame.evaluate("""
+                (function(){
+                    var el = document.querySelector(
+                        '.msg-form__contenteditable, div[contenteditable="true"][role="textbox"]');
+                    return !!el;
+                })()
+            """)
+        except Exception:
+            continue
+        if not has_input:
+            continue
+        url = frame.url or ""
+        (forbidden if any(m in url for m in _FORBIDDEN_FRAME_MARKERS) else ordinary).append(frame)
+
+    for pool in (ordinary, forbidden):
+        for f in pool:
+            if f is page.main_frame:
+                return f
+        for f in pool:
+            if "/messaging/" in (f.url or ""):
+                return f
+        if pool:
+            return pool[0]
+    return None
+
+
+def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
+    """Вставляет текст через pbcopy + Cmd+V — самый надёжный способ на Mac."""
+    try:
+        # Шаг 1: копируем текст в буфер обмена через pbcopy
+        copy_to_clipboard(text)
+        time.sleep(0.3)
+
+        # Шаг 2: находим поле ввода и кликаем по нему
+        clicked = frame.evaluate("""
+            (function(){
+                var area = document.querySelector(
+                    '.msg-form__contenteditable, ' +
+                    'div[contenteditable="true"][role="textbox"], ' +
+                    'div[contenteditable="true"]'
+                );
+                if (!area) return false;
+                area.focus();
+                area.click();
+                // Очищаем поле
+                area.innerHTML = '';
+                return true;
+            })()
+        """)
+
+        if not clicked:
+            print(f"   ⚠️ Поле ввода не найдено в фрейме")
+            return False
+
+        time.sleep(0.3)
+
+        # Шаг 3: вставляем через Cmd+V (Mac)
+        if page:
+            page.keyboard.press("Meta+a")   # выделить всё
+            time.sleep(0.1)
+            page.keyboard.press("Meta+v")   # вставить
+        else:
+            frame.page().keyboard.press("Meta+a")
+            time.sleep(0.1)
+            frame.page().keyboard.press("Meta+v")
+
+        time.sleep(0.5)
+
+        # Проверяем что текст появился
+        length = frame.evaluate("""
+            (function(){
+                var area = document.querySelector(
+                    '.msg-form__contenteditable, ' +
+                    'div[contenteditable="true"][role="textbox"], ' +
+                    'div[contenteditable="true"]'
+                );
+                return area ? (area.textContent || '').trim().length : 0;
+            })()
+        """)
+
+        if length < 5:
+            # Fallback: execCommand
+            frame.evaluate("""
+                (function(text){
+                    var area = document.querySelector(
+                        '.msg-form__contenteditable, div[contenteditable="true"]'
+                    );
+                    if (area) { area.focus(); document.execCommand('insertText', false, text); }
+                })
+            """, text)
+            time.sleep(0.3)
+            length = frame.evaluate("""
+                (function(){
+                    var area = document.querySelector('.msg-form__contenteditable, div[contenteditable="true"]');
+                    return area ? (area.textContent || '').trim().length : 0;
+                })()
+            """)
+
+        print(f"   📋 Буфер вставлен: {length} симв.")
+        return length > 5
+
+    except Exception as e:
+        print(f"   ⚠️ insert_text ошибка: {e}")
+        return False
+
+
+
+def send_in_frame(frame: Frame) -> bool:
+    """Нажимает кнопку Send внутри фрейма."""
+    result = frame.evaluate("""
+        (function(){
+            var btns = document.querySelectorAll('button');
+            for (var i = 0; i < btns.length; i++) {
+                var l = (btns[i].getAttribute('aria-label') || '').trim();
+                var t = (btns[i].innerText || '').trim();
+                var c = btns[i].className || '';
+                if (l === 'Send' || t === 'Send' ||
+                    c.indexOf('send-button') >= 0 || c.indexOf('msg-form__send') >= 0) {
+                    btns[i].click();
+                    return true;
+                }
+            }
+            return false;
+        })()
+    """)
+    return bool(result)
+
+
+def attach_cv_in_frame(page: Page, frame: Frame, cv_path: str) -> bool:
+    """Прикрепляет CV через input[type=file] в нужном фрейме."""
+    try:
+        abs_path = str(Path(cv_path).resolve())
+        if not Path(abs_path).exists():
+            print(f"   ⚠️  CV не найден: {abs_path}")
+            return False
+        # Ищем input в нужном фрейме
+        file_input = frame.query_selector('input[type="file"]')
+        if not file_input:
+            # Fallback — в главном фрейме
+            file_input = page.query_selector('input[type="file"]')
+        if file_input:
+            file_input.set_input_files(abs_path)
+            human_delay(2, 3)
+            print("   📎 CV прикреплён")
+            return True
+        print("   ⚠️  input[type=file] не найден")
+        return False
+    except Exception as e:
+        print(f"   ⚠️  Ошибка CV: {e}")
+        return False
+
+
+def get_btn_type(page: Page) -> str:
+    """Определяет тип кнопки на профиле (message/connect/pending/unknown)."""
+    # Сначала закрываем Premium попап если он есть
+    try:
+        dismiss = page.evaluate("""
+            (function(){
+                var selectors = [
+                    'button[aria-label="Dismiss"]',
+                    'button.artdeco-modal__dismiss',
+                    'button[aria-label="Close"]',
+                ];
+                for (var i = 0; i < selectors.length; i++) {
+                    var btn = document.querySelector(selectors[i]);
+                    if (btn && btn.offsetParent !== null) { btn.click(); return true; }
+                }
+                return false;
+            })()
+        """)
+        if dismiss:
+            human_delay(0.5, 1.0)
+    except Exception:
+        pass
+
+    return page.evaluate("""
+        (function() {
+            // Ищем ТОЛЬКО в основном контенте (<main>) — иначе попадаем на
+            // глобальную иконку "Message" в шапке LinkedIn (у неё часто нет
+            // aria-label, просто текст "Message"), которая ничего не говорит
+            // о статусе связи с человеком на этой странице.
+            var scope = document.querySelector('main') || document.body;
+            var btns = scope.querySelectorAll('button, a');
+            var labels = [];
+            for (var i = 0; i < btns.length; i++) {
+                labels.push((btns[i].getAttribute('aria-label') || btns[i].innerText || '').trim());
+            }
+            // Проверяем в порядке ПРИОРИТЕТА статуса, а не в порядке DOM.
+            // Иначе кнопка Message, стоящая в разметке выше, перебивает
+            // Pending — и мы заново шлём connect тому, у кого запрос уже висит.
+            for (var i = 0; i < labels.length; i++) {
+                // aria-label у этой кнопки — целая фраза:
+                // "Pending, click to withdraw invitation sent to <Имя>".
+                // Точное сравнение с 'Pending' не срабатывало никогда.
+                if (labels[i].indexOf('Pending') === 0) return 'pending';
+            }
+            for (var i = 0; i < labels.length; i++) {
+                if (labels[i] === 'Message' || labels[i].indexOf('Message ') === 0) return 'message';
+            }
+            for (var i = 0; i < labels.length; i++) {
+                if (labels[i] === 'Connect' || labels[i].indexOf('Connect ') === 0 ||
+                    labels[i].indexOf('Invite') === 0) return 'connect';
+            }
+            return 'unknown';
+        })()
+    """)
+
+
+def has_existing_conversation(page: Page, recruiter_url: str) -> bool:
+    """
+    Проверяет есть ли реальная переписка. Требует открыть чат — LinkedIn не
+    даёт этой информации иначе, обойтись без клика по Message нельзя.
+
+    Раньше финальный fallback сканировал ВСЕ фреймы страницы без разбора,
+    включая служебный /preload/ фрейм — тот самый, что позже привёл к
+    отправке письма не тому адресату (см. get_msg_frame). Если в нём лежала
+    чужая старая переписка, бот мог решить "переписка есть" для совершенно
+    нового человека и молча его пропустить. Теперь ответ берётся только из
+    фрейма, ДОКАЗАННО принадлежащего этому профилю (_chat_belongs_to) —
+    иначе честно считаем контакт новым, а не гадаем по случайному фрейму.
+
+    Заодно: 'Playwright locators' из старой версии
+    (page.locator('.msg-s-event-listitem')) не видят содержимое iframe —
+    список сообщений живёт именно там, так что эта проверка не срабатывала
+    ни разу и вся реальная работа шла через небезопасный перебор фреймов.
+    """
+    try:
+        page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
+        human_delay(1.5, 2.0)
+        dismiss_popups(page)
+        close_all_chats(page)
+        human_delay(1.5, 2.0)
+
+        target_name = _profile_name(page)
+        target_urns = _profile_urns(page)
+        url_before = page.url
+
+        # Кликаем Message (только внутри <main> — иначе можно попасть на
+        # глобальную иконку сообщений в шапке)
+        clicked = page.evaluate("""
+            (function(){
+                var scope = document.querySelector('main') || document.body;
+                var btns = scope.querySelectorAll('button, a');
+                for (var i = 0; i < btns.length; i++) {
+                    var txt = (btns[i].innerText || '').trim();
+                    var label = (btns[i].getAttribute('aria-label') || '').trim();
+                    if (txt === 'Message' || label === 'Message' || label.indexOf('Message ') === 0) {
+                        btns[i].click();
+                        return true;
+                    }
+                }
+                return false;
+            })()
+        """)
+        if not clicked:
+            return False
+
+        human_delay(2.5, 3.5)
+        url_after = page.url
+
+        # Метод 1: URL изменился на /messaging/ → существующий чат
+        if '/messaging/' in url_after and '/messaging/' not in url_before:
+            print(f"   🔍 URL→messaging → переписка есть")
+            page.go_back()
+            human_delay(1.5, 2.0)
+            close_all_chats(page)
+            return True
+
+        # Метод 2: заголовок "New message" виден → точно новый контакт
+        try:
+            new_msg_locator = page.get_by_text("New message", exact=True)
+            if new_msg_locator.is_visible(timeout=2000):
+                print(f"   🔍 Заголовок 'New message' → новый контакт")
+                close_all_chats(page)
+                return False
+        except Exception:
+            pass
+
+        # Метод 3: смотрим в фрейм, который точно принадлежит этому человеку
+        frame = get_msg_frame(page)
+        if frame:
+            ok, why = _chat_belongs_to(frame, recruiter_url, target_name,
+                                       page=page, target_urns=target_urns)
+            if not ok:
+                print(f"   ⚠️ {why} — статус переписки не подтверждён, считаю новым контактом")
+                close_all_chats(page)
+                return False
+            try:
+                has_msgs = frame.evaluate(
+                    "document.querySelectorAll('.msg-s-event-listitem, [class*=\"msg-s-event\"]').length > 0"
+                )
+                if has_msgs:
+                    print(f"   🔍 Сообщения найдены (чат подтверждён) → переписка есть")
+                    close_all_chats(page)
+                    return True
+            except Exception:
+                pass
+
+        print(f"   🔍 Ничего не найдено → считаем новым контактом")
+        close_all_chats(page)
+        return False
+
+    except Exception as e:
+        print(f"   ⚠️ has_existing_conversation ошибка: {str(e)[:100]}")
+        close_all_chats(page)
+        return False
+
+
+def _profile_name(page: Page) -> str:
+    """Имя человека со страницы его профиля.
+
+    В новом UI на странице профиля нет <h1> — имя надёжнее всего берётся
+    из <title> вида "Anuj Dixit | LinkedIn".
+    """
+    try:
+        return page.evaluate(r"""
+            (function(){
+                var main = document.querySelector('main') || document.body;
+                var h1 = main.querySelector('h1');
+                if (h1 && (h1.innerText || '').trim()) return h1.innerText.trim();
+                var t = (document.title || '').trim();
+                t = t.split('|')[0].trim();
+                t = t.replace(/^\(\d+\)\s*/, '');          // "(3) Имя"
+                t = t.replace(/\s*[-–—]\s*LinkedIn$/i, '');
+                return t;
+            })()
+        """) or ""
+    except Exception:
+        return ""
+
+
+def _slug_of(url: str) -> str:
+    m = re.search(r"/in/([^/?#]+)", url or "")
+    return (m.group(1) if m else "").lower()
+
+
+def _profile_urns(page: Page) -> set:
+    """URN-идентификаторы (ACoAA...) со страницы профиля.
+
+    Нужны, чтобы сверять адресата на странице мессенджера: LinkedIn кладёт
+    URN получателя прямо в URL треда (?recipient=ACoAA...), а вот сравнить
+    его с человекочитаемым /in/slug напрямую нельзя.
+    """
+    try:
+        html = page.content()
+    except Exception:
+        return set()
+    return set(re.findall(r"ACoAA[A-Za-z0-9_-]+", html))
+
+
+def _chat_recipient(frame: Frame) -> dict:
+    """Кому принадлежит открытый чат: ссылки на профиль и текст шапки."""
+    try:
+        return frame.evaluate("""
+            (function(){
+                var area = document.querySelector(
+                    '.msg-form__contenteditable, div[contenteditable="true"][role="textbox"], '
+                    + 'div[contenteditable="true"]');
+                if (!area) return null;
+                // поднимаемся до контейнера чата, где есть ссылка на профиль
+                var el = area, box = null, depth = 0;
+                while (el && depth < 15) {
+                    if (el.querySelector && el.querySelector('a[href*="/in/"]')) { box = el; break; }
+                    el = el.parentElement; depth++;
+                }
+                if (!box) box = area.parentElement;
+                var links = [];
+                if (box && box.querySelectorAll) {
+                    box.querySelectorAll('a[href*="/in/"]').forEach(function(a){
+                        links.push(a.getAttribute('href') || '');
+                    });
+                }
+                return {links: links, text: (box ? (box.innerText || '') : '').slice(0, 400)};
+            })()
+        """) or {}
+    except Exception:
+        return {}
+
+
+def _chat_belongs_to(frame: Frame, target_url: str, target_name: str,
+                     page: Page = None, target_urns: set = None) -> tuple:
+    """(совпадает ли чат с адресатом, пояснение).
+
+    Критично: LinkedIn держит открытые чаты в оверлее внизу справа. Если
+    предыдущий чат не закрылся, поле ввода нового «сообщения» может на самом
+    деле принадлежать ЧУЖОЙ переписке — и письмо уйдёт не тому человеку.
+    Такое уже происходило, поэтому отправляем только при подтверждении.
+    """
+    # Клик по Message уводит на ОТДЕЛЬНУЮ страницу треда, а не открывает
+    # оверлей. Там слева список всех переписок, и поиск ссылки на профиль
+    # рядом с полем ввода цепляет чужой диалог из этого списка — из-за чего
+    # проверка ошибочно блокировала отправку всем подряд. На странице треда
+    # адресат берётся из URN в URL, а не из DOM.
+    page_url = ""
+    try:
+        page_url = (page.url if page else "") or ""
+    except Exception:
+        page_url = ""
+
+    m = re.search(r"[?&]recipient=([^&]+)", page_url)
+    if m:
+        recipient = m.group(1)
+        if target_urns and recipient in target_urns:
+            return True, "адресат подтверждён по URN в ссылке треда"
+        if target_urns:
+            return False, (f"тред открыт для другого человека ({recipient[:24]}...), "
+                           f"ожидался {_slug_of(target_url) or target_name}")
+
+    info = _chat_recipient(frame)
+    if not info:
+        return False, "не удалось определить, чей чат открыт"
+
+    target_slug = _slug_of(target_url)
+    slugs = [_slug_of(h) for h in info.get("links", []) if "/in/" in (h or "")]
+    slugs = [s for s in slugs if s]
+    if slugs and target_slug and target_slug in slugs:
+        return True, "чат подтверждён по ссылке на профиль"
+
+    # Слаг не совпал — это ещё НЕ значит, что чат чужой: LinkedIn нередко
+    # рендерит ссылку в URN-форме (/in/ACoAAD...) вместо человекочитаемой
+    # (/in/shijina-366a141b5). Это один и тот же человек, поэтому прежде чем
+    # блокировать отправку, сверяем имя в шапке чата.
+    text = (info.get("text") or "").lower()
+    parts = [w for w in re.split(r"[^\w\-]+", (target_name or "").lower()) if len(w) > 2]
+    if not parts:
+        return False, "имя адресата неизвестно — не рискую отправлять"
+    if any(w in text for w in parts):
+        return True, "чат подтверждён по имени в шапке"
+    if slugs:
+        return False, (f"открыт чат другого человека ({', '.join(slugs[:2])}), "
+                       f"ожидался {target_slug or target_name}")
+    return False, f"в шапке чата нет имени адресата ({target_name})"
+
+
+def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
+    """Отправляет сообщение + CV через правильный фрейм."""
+    try:
+        from config import CV_FILE
+    except ImportError:
+        CV_FILE = None
+
+    try:
+        if recruiter_url not in page.url:
+            page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
+            human_delay(2, 3)
+        dismiss_popups(page)
+        close_all_chats(page)
+        human_delay(0.5, 1.0)
+
+        target_name = _profile_name(page)
+        target_urns = _profile_urns(page)
+
+        # Кликаем Message
+        clicked = page.evaluate("""
+            (function(){
+                var btns = document.querySelectorAll('button, a');
+                for (var i = 0; i < btns.length; i++) {
+                    var txt = (btns[i].innerText || btns[i].textContent || '').trim();
+                    var label = (btns[i].getAttribute('aria-label') || '').trim();
+                    if (txt === 'Message' || label === 'Message') { btns[i].click(); return true; }
+                }
+                return false;
+            })()
+        """)
+        if not clicked:
+            return {"success": False, "reason": "Кнопка Message не найдена"}
+
+        human_delay(2, 3)
+
+        # Находим фрейм с чатом
+        msg_frame = None
+        for _ in range(5):
+            msg_frame = get_msg_frame(page)
+            if msg_frame:
+                break
+            human_delay(1, 1.5)
+
+        if not msg_frame:
+            return {"success": False, "reason": "Фрейм чата не найден"}
+
+        # ЗАЩИТА: убеждаемся, что открытый чат — именно с этим человеком.
+        #
+        # LinkedIn держит последнюю переписку открытой МЕЖДУ запусками бота,
+        # и в первый момент после клика по Message в preload-фрейме ещё висит
+        # предыдущий тред. Раньше проверка срабатывала сразу и объявляла чат
+        # чужим, хотя через пару секунд он переключался на нужного человека —
+        # из-за этого терялась большая часть писем. Поэтому ждём переключения,
+        # перечитывая фрейм, и только потом сдаёмся.
+        ok, why = False, "чат не проверен"
+        for attempt in range(6):
+            msg_frame = get_msg_frame(page) or msg_frame
+            ok, why = _chat_belongs_to(msg_frame, recruiter_url, target_name,
+                                       page=page, target_urns=target_urns)
+            if ok:
+                break
+            if attempt == 0:
+                print(f"   ⏳ {why} — жду переключения чата...")
+            human_delay(1.5, 2.2)
+
+        if not ok:
+            print(f"   🛑 {why} — НЕ отправляю")
+            # Последняя попытка: перезагружаем профиль и открываем чат заново
+            close_all_chats(page)
+            human_delay(1.0, 1.6)
+            page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
+            human_delay(2, 3)
+            dismiss_popups(page)
+            page.evaluate("""
+                (function(){
+                    var scope = document.querySelector('main') || document.body;
+                    var btns = scope.querySelectorAll('button, a');
+                    for (var i = 0; i < btns.length; i++) {
+                        var txt = (btns[i].innerText || '').trim();
+                        var label = (btns[i].getAttribute('aria-label') || '').trim();
+                        if (txt === 'Message' || label === 'Message' ||
+                            label.indexOf('Message ') === 0) { btns[i].click(); return; }
+                    }
+                })()
+            """)
+            for _ in range(4):
+                human_delay(1.5, 2.2)
+                msg_frame = get_msg_frame(page) or msg_frame
+                ok, why = _chat_belongs_to(msg_frame, recruiter_url, target_name,
+                                           page=page, target_urns=target_urns)
+                if ok:
+                    break
+            if not ok:
+                close_all_chats(page)
+                return {"success": False,
+                        "reason": f"Чат не подтверждён ({why}) — сообщение НЕ отправлено"}
+        print(f"   🔒 {why}")
+
+        # Прикрепляем CV
+        if CV_FILE:
+            attach_cv_in_frame(page, msg_frame, CV_FILE)
+            human_delay(2, 3)
+            msg_frame = get_msg_frame(page) or msg_frame
+
+        # Вставляем текст
+        ok = insert_text_in_frame(msg_frame, message, page)
+        if not ok:
+            return {"success": False, "reason": "Текст не вставился в поле"}
+
+        text_len = msg_frame.evaluate("""
+            (function(){
+                var area = document.querySelector('.msg-form__contenteditable, div[contenteditable="true"]');
+                return area ? (area.textContent || '').trim().length : 0;
+            })()
+        """)
+        print(f"   ✏️  Текст вставлен ({text_len} симв.)")
+
+        human_delay(1.5, 2.0)  # Ждём чтобы Send стала активной
+
+        # Способ 1: ищем Send кнопку + диагностика
+        sent = page.evaluate("""
+            (function(){
+                var btns = document.querySelectorAll('button');
+                var allBtns = [];
+                for (var i = 0; i < btns.length; i++) {
+                    var label = (btns[i].getAttribute('aria-label') || '').trim().toLowerCase();
+                    var text = (btns[i].innerText || '').trim().toLowerCase();
+                    var cls = (btns[i].className || '');
+                    allBtns.push(label + '|' + text + '|' + cls.slice(0,40));
+                    if (label === 'send' || text === 'send' ||
+                        cls.indexOf('send-button') >= 0 || cls.indexOf('msg-form__send') >= 0) {
+                        if (!btns[i].disabled) {
+                            btns[i].click();
+                            return 'clicked: ' + (label || text || cls.slice(0,30));
+                        }
+                    }
+                }
+                return 'not found. All btns: ' + allBtns.slice(0, 20).join(' || ');
+            })()
+        """)
+        print(f"   🔘 Способ 1 (page): {sent}")
+
+        if not sent or sent.startswith('not found'):
+            # Способ 2: кнопка Send внутри фрейма
+            sent2 = send_in_frame(msg_frame)
+            print(f"   🔘 Способ 2 (frame): {sent2}")
+            if sent2:
+                sent = 'frame'
+
+        if not sent or sent.startswith('not found'):
+            # Способ 3: фокус на поле + Enter
+            try:
+                area = msg_frame.query_selector('.msg-form__contenteditable, div[contenteditable="true"]')
+                if area:
+                    area.click()
+                    human_delay(0.3, 0.5)
+                    page.keyboard.press("Enter")
+                    sent = 'enter'
+                    print(f"   🔘 Способ 3 (Enter): True")
+            except Exception as e:
+                print(f"   🔘 Способ 3 (Enter): ошибка {e}")
+
+        if not sent or sent.startswith('not found'):
+            # Способ 4: Control+Enter (правильное название для Playwright)
+            try:
+                page.keyboard.press("Control+Enter")
+                sent = 'ctrl+enter'
+                print(f"   🔘 Способ 4 (Ctrl+Enter): True")
+            except Exception as e:
+                print(f"   🔘 Способ 4 (Ctrl+Enter): ошибка {e}")
+
+        human_delay(2, 3)
+
+        # Проверяем что поле очистилось
+        after_len = msg_frame.evaluate("""
+            (function(){
+                var area = document.querySelector('.msg-form__contenteditable, div[contenteditable="true"]');
+                return area ? (area.textContent || '').trim().length : 0;
+            })()
+        """)
+        print(f"   📏 Текст после отправки: {after_len} симв.")
+
+        if after_len > 5:
+            close_all_chats(page)
+            return {"success": False, "reason": f"Текст остался ({after_len} симв.) — не отправлено"}
+
+        close_all_chats(page)
+        return {"success": True, "action": "message", "reason": "Сообщение + CV отправлено"}
+
+    except Exception as e:
+        close_all_chats(page)
+        return {"success": False, "reason": f"Ошибка: {str(e)[:100]}"}
+
+
+def _robust_click(page: Page, handle, timeout: int = 6000) -> bool:
+    """Кликает по ElementHandle с укороченным таймаутом; если обычный клик
+    виснет (залипший поверх элемент, анимация, sticky-хедер перехватывает
+    hit-test), падаем на JS-клик в обход проверки актуальности/видимости —
+    он либо срабатывает, либо сразу ясно, что элемент реально нерабочий."""
+    try:
+        handle.click(timeout=timeout)
+        return True
+    except PlaywrightTimeout:
+        try:
+            page.evaluate("(el) => el.click()", handle)
+            return True
+        except Exception:
+            return False
+
+
+def _verify_connect_sent(page: Page, profile_url: str = None) -> bool:
+    """Подтверждает, что запрос ДЕЙСТВИТЕЛЬНО ушёл, по факту, а не по клику.
+
+    Клик сам по себе ничего не доказывает: JS-фоллбэк el.click() на React-
+    компоненте может не вызвать обработчик, и мы получим ложный успех. Факт —
+    это статус профиля: после отправки кнопка становится 'Pending'.
+    """
+    human_delay(1.5, 2.5)
+    try:
+        if get_btn_type(page) == "pending":
+            return True
+
+        # Не Pending — прежде чем уходить, снимаем то, что LinkedIn показал
+        # в ответ. Обычно это тост с настоящей причиной отказа (например,
+        # исчерпан лимит неотвеченных приглашений).
+        notice = page.evaluate("""
+            (function(){
+                var out = [];
+                var sels = [
+                    '.artdeco-toast-item__message', '.artdeco-toast-item',
+                    '[role="alert"]', '.artdeco-inline-feedback__message',
+                    '.artdeco-modal__content'
+                ];
+                sels.forEach(function(sel){
+                    document.querySelectorAll(sel).forEach(function(el){
+                        var t = (el.innerText || '').trim();
+                        if (t && t.length < 400) out.push(t);
+                    });
+                });
+                var body = document.body.innerText || '';
+                ['maximum number', 'weekly invitation', 'reached the limit',
+                 'try again', 'invitation limit', 'too many'].forEach(function(kw){
+                    var i = body.toLowerCase().indexOf(kw);
+                    if (i >= 0) out.push('...' + body.slice(Math.max(0,i-90), i+160));
+                });
+                return out.slice(0, 4);
+            })()
+        """)
+        if notice:
+            for n in notice:
+                print(f"   📣 LinkedIn ответил: {n[:220]}")
+
+        # Статус мог не обновиться в текущем DOM — перезагружаем профиль
+        if profile_url:
+            page.goto(profile_url, wait_until="domcontentloaded", timeout=20000)
+            human_delay(2, 3)
+            dismiss_popups(page)
+            return get_btn_type(page) == "pending"
+    except Exception as e:
+        print(f"   ⚠️ Проверка Pending не удалась: {str(e)[:120]}")
+    return False
+
+
+def send_via_connect(page: Page, message: str = None, profile_url: str = None) -> dict:
+    """Отправляет запрос в контакты БЕЗ записки.
+
+    Порядок: сначала прямая кнопка Connect в шапке профиля (она там есть
+    у большинства людей — раньше код её игнорировал и лез сразу в меню
+    '...', из-за чего получал 'Connect не найден' при кнопке на виду),
+    затем — меню '...' для профилей, где Connect спрятан.
+
+    Записку не прикладываем осознанно: сообщение отправляется отдельно,
+    после того как человек примет запрос (см. follow_up_accepted).
+    """
+    try:
+        # На всякий случай закрываем возможные модалки/плашки (Premium и т.п.)
+        dismiss_popups(page)
+        human_delay(0.5, 1.0)
+
+        connect_btn = None
+
+        # --- Шаг 1: прямая кнопка Connect на профиле ---
+        # Внимание: у LinkedIn это <a>, а не <button> —
+        # <a aria-label="Invite <Имя> to connect">Connect</a>.
+        # Селекторы вида button[aria-label^="Invite"] не находят её никогда.
+        for sel in ('main [aria-label^="Invite"]', '[aria-label^="Invite"]'):
+            try:
+                for cand in page.query_selector_all(sel):
+                    label = (cand.get_attribute("aria-label") or "")
+                    if cand.is_visible() and label.endswith("to connect"):
+                        connect_btn = cand
+                        break
+                if connect_btn:
+                    break
+            except Exception:
+                continue
+
+        if not connect_btn:
+            # запасной вариант: элемент ровно с надписью Connect
+            try:
+                for cand in page.query_selector_all('main button, main a'):
+                    if not cand.is_visible():
+                        continue
+                    if (cand.inner_text() or "").strip() == "Connect":
+                        connect_btn = cand
+                        break
+            except Exception:
+                pass
+
+        if connect_btn:
+            print("   🔗 Кнопка Connect найдена на профиле")
+            if not _robust_click(page, connect_btn):
+                return {"success": False, "reason": "Клик по кнопке Connect не прошёл"}
+            human_delay(1.5, 2.5)
+            return _finish_connect(page, profile_url)
+
+        # --- Шаг 2: Connect спрятан в меню '...' ---
+        more = None
+        for sel in [
+            'button[aria-label="More actions"]:visible',
+            'button[aria-label*="More actions"]:visible',
+            'button[aria-label="More"]:visible',
+            'button[aria-label*="More"]:visible',
+            'button[id*="profile-overflow-action"]:visible',
+        ]:
+            try:
+                candidates = page.query_selector_all(sel)
+                for c in candidates:
+                    if c.is_visible():
+                        more = c
+                        break
+                if more:
+                    break
+            except Exception:
+                continue
+
+        if not more:
+            return {"success": False, "reason": "Кнопка 'More actions' (...) не найдена"}
+
+        more.scroll_into_view_if_needed()
+        human_delay(0.3, 0.6)
+        if not _robust_click(page, more):
+            return {"success": False, "reason": "Клик по 'More actions' не прошёл (перехвачен другим элементом)"}
+        human_delay(0.8, 1.5)
+
+        for sel in [
+            'div[aria-label="Connect"]',
+            'div[role="button"]:has-text("Connect")',
+            'span:has-text("Connect")',
+        ]:
+            try:
+                candidate = page.wait_for_selector(sel, timeout=2500)
+                if candidate and candidate.is_visible():
+                    connect_btn = candidate
+                    break
+            except PlaywrightTimeout:
+                continue
+
+        if not connect_btn:
+            # Закрываем меню, если Connect не нашли (например, уже в контактах)
+            page.keyboard.press("Escape")
+            return {"success": False, "reason": "Пункт 'Connect' не найден в меню '...' — возможно, уже в контактах"}
+
+        if not _robust_click(page, connect_btn):
+            return {"success": False, "reason": "Клик по пункту 'Connect' не прошёл (перехвачен другим элементом)"}
+        human_delay(1.5, 2.5)
+
+        return _finish_connect(page, profile_url)
+
+    except Exception as e:
+        return {"success": False, "reason": f"Connect ошибка: {str(e)[:200]}"}
+
+
+def _finish_connect(page: Page, profile_url: str = None) -> dict:
+    """Дожимает диалог приглашения: отправляет БЕЗ записки и проверяет факт.
+
+    Записку не прикладываем намеренно — полное сообщение уходит отдельно,
+    после принятия запроса. Успех подтверждается статусом Pending на
+    профиле, а не фактом клика: клик может «пройти», а запрос не уйти.
+    """
+    for sel in ('button[aria-label="Send without a note"]',
+                'button:has-text("Send without a note")',
+                'button[aria-label="Send now"]',
+                'button[aria-label="Send invitation"]'):
+        try:
+            btn = page.wait_for_selector(sel, timeout=3000)
+        except PlaywrightTimeout:
+            continue
+        if btn and btn.is_visible():
+            if not _robust_click(page, btn):
+                continue
+            human_delay(1.0, 1.8)
+            if _verify_connect_sent(page, profile_url):
+                return {"success": True, "action": "connect",
+                        "reason": "Connect-запрос отправлен и подтверждён (Pending)"}
+            return {"success": False,
+                    "reason": "Клик прошёл, но LinkedIn не показал Pending — запрос НЕ отправлен"}
+
+    # Диалога подтверждения может не быть: часть профилей отправляет запрос
+    # сразу по клику Connect. Проверяем факт напрямую.
+    if _verify_connect_sent(page, profile_url):
+        return {"success": True, "action": "connect",
+                "reason": "Connect-запрос отправлен и подтверждён (Pending)"}
+    return {"success": False, "reason": "Не удалось найти кнопку отправки Connect"}
+
+
+def get_connection_degree(page: Page) -> str:
+    """Определяет реальную степень связи (1st/2nd/3rd) по бейджу рядом с именем.
+
+    Не полагаемся на видимость кнопки Message — у части 3rd-degree профилей
+    (Premium/InMail, open profile) кнопка Message видна, хотя человек не в
+    контактах. Бейдж степени связи — надёжный источник истины.
+    """
+    try:
+        degree = page.evaluate("""
+            (function(){
+                // Реальный текст бейджа — "• 2nd" / "• 3rd+" (с буллитом-префиксом),
+                // не голое "2nd" — точное сравнение никогда не совпадало.
+                var candidates = document.querySelectorAll('span');
+                for (var i = 0; i < candidates.length; i++) {
+                    var t = (candidates[i].innerText || candidates[i].textContent || '').trim();
+                    var m = t.match(/^•?\\s*(1st|2nd|3rd\\+?)$/);
+                    if (m) return m[1];
+                }
+                return '';
+            })()
+        """)
+        return degree or ""
+    except Exception:
+        return ""
+
+
+def send_connection_request(page: Page, recruiter_url: str, message: str,
+                            allow_connect: bool = True) -> dict:
+    """Пробует написать сообщение; если нельзя — отправляет запрос в контакты
+    БЕЗ записки. Полное сообщение уйдёт позже, после принятия запроса."""
+    try:
+        page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
+        human_delay(2, 4)
+        dismiss_popups(page)
+
+        degree = get_connection_degree(page)
+        btn_type = get_btn_type(page)
+        print(f"   🔘 Степень связи: {degree or '?'}, тип кнопки: {btn_type}")
+
+        if btn_type == "pending":
+            return {"success": False, "action": "pending",
+                    "reason": "Connect-запрос уже висит (Pending) — ждём принятия"}
+
+        # Сначала пробуем написать сообщение напрямую — если кнопка Message
+        # видна на профиле (или мы точно в контактах по бейджу 1st) — и только
+        # если это не получилось, добавляем в контакты через Connect.
+        if degree == "1st" or btn_type == "message":
+            msg_result = send_via_message(page, recruiter_url, message)
+            if msg_result["success"]:
+                return msg_result
+            print(f"   ⏭️  Message не удалось ({msg_result['reason']}) — пробуем Connect...")
+            # send_via_message уже кликал/переходил — возвращаемся на профиль
+            page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
+            human_delay(1.5, 2.5)
+            dismiss_popups(page)
+
+        if not allow_connect:
+            return {"success": False,
+                    "reason": "Недельный лимит приглашений исчерпан — connect не отправляю"}
+        return send_via_connect(page, profile_url=recruiter_url)
+    except Exception as e:
+        return {"success": False, "reason": f"Ошибка: {str(e)[:100]}"}

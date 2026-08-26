@@ -1,0 +1,617 @@
+import time, random, json
+from pathlib import Path
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+from config import (LINKEDIN_EMAIL, LINKEDIN_PASSWORD, COOKIES_FILE, SEARCH_QUERIES,
+                    SEARCH_LOCATIONS, is_peer_level, matches_peer_profile)
+from message_gen import clean_full_name
+
+
+def human_delay(min_s=1.5, max_s=4.0):
+    time.sleep(random.uniform(min_s, max_s))
+
+
+def save_cookies(context):
+    cookies = context.cookies()
+    Path(COOKIES_FILE).write_text(json.dumps(cookies))
+    print("🍪 Cookies сохранены")
+
+
+def load_cookies(context):
+    if Path(COOKIES_FILE).exists():
+        context.add_cookies(json.loads(Path(COOKIES_FILE).read_text()))
+        return True
+    return False
+
+
+def login(page, context):
+    print("🔐 Открываю LinkedIn...")
+    page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded")
+    human_delay(2, 3)
+    try:
+        page.fill("#username", LINKEDIN_EMAIL)
+        human_delay(0.5, 1.5)
+        page.fill("#password", LINKEDIN_PASSWORD)
+        human_delay(0.5, 1.0)
+        page.click('[type="submit"]')
+        human_delay(4, 6)
+    except Exception:
+        pass
+    print("\n" + "="*55)
+    print("👆 ДЕЙСТВИЕ ТРЕБУЕТСЯ:")
+    print("   1. Посмотри на открытый браузер Chrome")
+    print("   2. Если есть капча/верификация — пройди её")
+    print("   3. Убедись что видишь LinkedIn Feed (ленту)")
+    print("   4. Вернись в Terminal и нажми ENTER")
+    print("="*55)
+    input("   ➡️  Нажми ENTER когда видишь ленту: ")
+    save_cookies(context)
+    print("✅ Cookies сохранены!")
+    human_delay(2, 3)
+
+
+def is_logged_in(page):
+    try:
+        page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=12000)
+        human_delay(2, 3)
+        url = page.url
+        return "login" not in url and "checkpoint" not in url and "authwall" not in url
+    except:
+        return False
+
+
+# JS: находит карточки вакансий. LinkedIn держит ДВА интерфейса поиска и
+# переключает аккаунт между ними, поэтому поддерживаем оба:
+#   • новый "AI job search" — карточки это div[role=button] с хэшированными
+#     классами, без href; id вакансии достаётся только из React fiber;
+#   • классический — обычные <li> со ссылкой /jobs/view/<id>.
+_EXTRACT_CARDS_JS = """
+(function(loc){
+    function jobIdFromFiber(el) {
+        var keys = Object.keys(el).filter(function(k){ return k.indexOf('__reactFiber') === 0; });
+        for (var ki = 0; ki < keys.length; ki++) {
+            var node = el[keys[ki]];
+            var depth = 0;
+            while (node && depth < 25) {
+                var props = node.memoizedProps || node.pendingProps;
+                if (props) {
+                    try {
+                        var s = JSON.stringify(props, function(k, v){
+                            if (typeof v === 'function') return undefined;
+                            if (v instanceof Node) return undefined;
+                            return v;
+                        });
+                        if (s) {
+                            var m = s.match(/currentJobId=(\\d+)/)
+                                 || s.match(/urn:li:fsd_jobPosting:(\\d+)/)
+                                 || s.match(/jobs\\/view\\/(\\d+)/);
+                            if (m) return m[1];
+                        }
+                    } catch(e) {}
+                }
+                node = node.return;
+                depth++;
+            }
+        }
+        return null;
+    }
+
+    // Порядок строк в карточке плавает: у части первая строка — дубль
+    // заголовка для скринридера ("Selected, X (Verified job)"), у части её
+    // нет. Схлопываем дубль, а при наличии явной локации ("... (Remote)")
+    // используем её как якорь.
+    function parseLines(lines) {
+        if (!lines.length) return null;
+        var first = lines[0].replace(/^Selected,\\s*/, '')
+                            .replace(/\\s*\\(Verified job\\)\\s*$/, '').trim();
+        var rest = lines.slice(1);
+        if (rest.length && rest[0].trim() === first) {
+            lines = rest;
+        } else {
+            lines = [first].concat(rest);
+        }
+        var locIdx = -1;
+        for (var i = 1; i < lines.length && i < 5; i++) {
+            if (/\\((Remote|On-site|Onsite|Hybrid)\\)\\s*$/i.test(lines[i])) { locIdx = i; break; }
+        }
+        if (locIdx >= 2) {
+            return {title: lines[locIdx-2].trim(), company: lines[locIdx-1].trim(),
+                    location: lines[locIdx].trim()};
+        }
+        return {title: (lines[0]||'').trim(), company: (lines[1]||'').trim(),
+                location: (lines[2]||'').trim()};
+    }
+
+    function linesOf(el) {
+        return (el.innerText || '').trim().split('\\n')
+                 .filter(function(s){ return s.trim(); });
+    }
+
+    var out = [], seen = {};
+
+    function push(id, parsed) {
+        if (!id || seen[id] || !parsed || !parsed.title) return;
+        seen[id] = true;
+        out.push({id: id, title: parsed.title,
+                  company: parsed.company, location: parsed.location});
+    }
+
+    // --- вариант 1: классический UI (ссылка на вакансию прямо в карточке) ---
+    var links = document.querySelectorAll('a[href*="/jobs/view/"]');
+    for (var i = 0; i < links.length; i++) {
+        var a = links[i];
+        var m = (a.getAttribute('href') || '').match(/\\/jobs\\/view\\/(\\d+)/);
+        if (!m) continue;
+        var card = a.closest('li') || a.parentElement;
+        if (!card) continue;
+        var lines = linesOf(card);
+        if (lines.length < 2) continue;
+        push(m[1], parseLines(lines));
+    }
+
+    // --- вариант 2: новый AI UI (id только в React fiber) ---
+    if (out.length === 0) {
+        var els = document.querySelectorAll('div[role="button"]');
+        for (var j = 0; j < els.length; j++) {
+            var el = els[j];
+            var r = el.getBoundingClientRect();
+            if (r.width < 250 || r.width > 700) continue;   // левая колонка
+            if (r.x > 620 || r.height < 50) continue;
+            var lines2 = linesOf(el);
+            if (lines2.length < 3) continue;
+            push(jobIdFromFiber(el), parseLines(lines2));
+        }
+    }
+
+    return out;
+})
+"""
+
+
+
+# Прокрутка списка результатов: в классическом UI отрисовано лишь несколько
+# карточек, остальные подгружаются по мере скролла контейнера слева.
+_SCROLL_LIST_JS = """
+(function(){
+    var anchor = document.querySelector('li a[href*="/jobs/view/"]')
+              || document.querySelector('div[role="button"]');
+    if (!anchor) { window.scrollBy(0, 700); return false; }
+    var el = anchor, box = null;
+    while (el && el !== document.body) {
+        if (el.scrollHeight > el.clientHeight + 40) { box = el; break; }
+        el = el.parentElement;
+    }
+    if (box) {
+        var before = box.scrollTop;
+        box.scrollTop = before + box.clientHeight * 0.85;
+        return box.scrollTop > before;
+    }
+    var y = window.scrollY;
+    window.scrollBy(0, 700);
+    return window.scrollY > y;
+})()
+"""
+
+
+def _collect_cards(page, location, want: int) -> list:
+    """Собирает карточки, докручивая список, пока появляются новые."""
+    seen, merged, stale = set(), [], 0
+    for _ in range(12):
+        for c in page.evaluate(_EXTRACT_CARDS_JS, location):
+            if c["id"] not in seen:
+                seen.add(c["id"])
+                merged.append(c)
+        if len(merged) >= want:
+            break
+        moved = page.evaluate(_SCROLL_LIST_JS)
+        human_delay(0.8, 1.5)
+        before = len(merged)
+        for c in page.evaluate(_EXTRACT_CARDS_JS, location):
+            if c["id"] not in seen:
+                seen.add(c["id"])
+                merged.append(c)
+        if len(merged) == before:
+            stale += 1
+            if stale >= 3 or not moved:
+                break
+        else:
+            stale = 0
+    return merged
+
+
+def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
+    """Собирает вакансии из нового AI-powered job search.
+
+    LinkedIn отдаёт ровно 25 карточек на страницу и НЕ подгружает их скроллом —
+    следующие результаты берутся пагинацией через &start=N.
+    """
+    from urllib.parse import quote
+
+    base = (f"https://www.linkedin.com/jobs/search/?keywords={quote(query)}"
+            f"&location={quote(location)}&f_TPR=r2592000&sortBy=DD")
+    print(f"🔍 Ищу: '{query}' в '{location}'...")
+
+    results, seen = [], set()
+    page_size = 25
+
+    try:
+        for start in range(0, 100, page_size):
+            if len(results) >= max_results:
+                break
+
+            url = base + (f"&start={start}" if start else "")
+            # LinkedIn периодически отвечает медленно — одного goto мало,
+            # даём несколько попыток с увеличенным таймаутом.
+            loaded = False
+            for attempt in range(3):
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    loaded = True
+                    break
+                except PlaywrightTimeout:
+                    print(f"   ⏳ Таймаут загрузки (попытка {attempt + 1}/3), повторяю...")
+                    human_delay(3, 6)
+            if not loaded:
+                print("   ⚠️ Страница поиска не загрузилась — пропускаю")
+                break
+            human_delay(3, 5)
+
+            if "login" in page.url or "checkpoint" in page.url:
+                print("   ⚠️ Не авторизован!")
+                return results
+
+            cards = _collect_cards(page, location, max_results - len(results))
+            if not cards:
+                if start == 0:
+                    flags = page.evaluate("""
+                        (function(){
+                            var t = document.body.innerText || '';
+                            return {
+                                url: location.href,
+                                title: document.title,
+                                anyLi: document.querySelectorAll('li').length,
+                                captcha: (function(){
+                                    var c = document.querySelector('#captcha-internal, iframe[src*="captcha"]');
+                                    // фоновый recaptcha 0x0 есть на всех страницах — он не помеха
+                                    return !!(c && c.offsetParent !== null && c.getBoundingClientRect().width > 0);
+                                })(),
+                                unusual: t.indexOf('unusual activity') >= 0 || t.indexOf('security check') >= 0,
+                                noResults: t.indexOf('No matching') >= 0 || t.indexOf('no results') >= 0,
+                            };
+                        })()
+                    """)
+                    print(f"   ⚠️ Карточки не найдены: {flags}")
+                break
+
+            new_on_page = 0
+            for c in cards:
+                if c["id"] in seen:
+                    continue
+                seen.add(c["id"])
+                new_on_page += 1
+                results.append({
+                    "url": f"https://www.linkedin.com/jobs/view/{c['id']}/",
+                    "title": c["title"],
+                    "company": c["company"] or "—",
+                    "location": c["location"] or location,
+                    "description": "",
+                    "recruiters": [],
+                })
+                if len(results) >= max_results:
+                    break
+
+            print(f"   стр. {start // page_size + 1}: +{new_on_page} (всего {len(results)})")
+
+            # Страница отдала меньше полного размера — результаты кончились
+            if len(cards) < page_size or new_on_page == 0:
+                break
+
+        print(f"   Найдено: {len(results)} вакансий")
+        return results[:max_results]
+    except Exception as e:
+        print(f"   ⚠️ Ошибка: {e}")
+        return results[:max_results]
+
+
+def get_recruiters_from_job(page, job: dict) -> list:
+    """
+    Открывает страницу вакансии.
+    Возвращает список рекрутеров [{name, url}] найденных на странице.
+    Если есть кнопка Show all — кликает и берёт всех (до 3).
+    Если рекрутеров нет — возвращает [].
+    """
+    recruiters = []
+    try:
+        page.goto(job["url"], wait_until="domcontentloaded", timeout=15000)
+        human_delay(2, 3)
+
+        # Скроллим постепенно чтобы загрузить lazy-блоки
+        for pos in [400, 800, 1200, 1800]:
+            page.evaluate(f"window.scrollTo(0, {pos})")
+            human_delay(0.5, 0.9)
+        human_delay(1, 1.5)
+
+        # Описание и компания
+        # Старый .jobs-description__content в новом UI не существует —
+        # описание берём из самой «толстой» секции внутри <main> и срезаем
+        # шапку с мета-данными до заголовка "About the job".
+        desc = page.evaluate("""
+            (function(){
+                var best = '';
+                var nodes = document.querySelectorAll('#job-details, main section, [class*="jobs-description"]');
+                for (var i = 0; i < nodes.length; i++) {
+                    var t = (nodes[i].innerText || '').trim();
+                    if (t.length > best.length) best = t;
+                }
+                if (!best) return '';
+                var markers = ['About the job', 'About the role', 'Job description'];
+                for (var m = 0; m < markers.length; m++) {
+                    var idx = best.indexOf(markers[m]);
+                    if (idx >= 0) { best = best.slice(idx + markers[m].length); break; }
+                }
+                return best.replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 3000);
+            })()
+        """)
+        company = page.evaluate("(function(){ var s=['.jobs-unified-top-card__company-name a','[class*=company-name] a','.topcard__org-name-link']; for(var i=0;i<s.length;i++){var e=document.querySelector(s[i]);if(e&&e.innerText.trim())return e.innerText.trim();} return null; })()")
+        if desc:
+            job["description"] = desc
+        if company and (not job.get("company") or job["company"] == "—"):
+            job["company"] = company
+
+        # Проверяем есть ли кнопка "Show all" в секции People you can reach out to
+        show_all = page.query_selector("button:has-text('Show all'), a:has-text('Show all')")
+        if show_all and show_all.is_visible():
+            print("   🖱️  Кликаю Show all...")
+            show_all.click()
+            human_delay(2, 3)
+            try:
+                page.wait_for_selector("a[href*='/in/']", timeout=5000)
+            except Exception:
+                pass
+
+        # Извлекаем все /in/ ссылки с именами
+        found = page.evaluate("""
+            (function(){
+                var results = [], seen = {};
+                var links = document.querySelectorAll("a[href*='/in/']");
+                for (var i = 0; i < links.length; i++) {
+                    var l = links[i];
+                    var h = l.getAttribute("href") || "";
+                    var url = h.startsWith("http") ? h.split("?")[0] : "https://www.linkedin.com" + h.split("?")[0];
+                    if (!url || seen[url] || url.indexOf("/in/") < 0) continue;
+                    seen[url] = true;
+                    var raw = l.innerText ? l.innerText.trim() : "";
+                    var name = raw.split("\\n")[0].split(" · ")[0].split("·")[0].trim();
+                    if (name.length < 2 || name === "LinkedIn Member") continue;
+                    // Исключаем навигационные ссылки
+                    if (name.toLowerCase().indexOf("premium") >= 0) continue;
+                    results.push({name: name, url: url});
+                    if (results.length >= 3) break;
+                }
+                return results;
+            })()
+        """)
+        recruiters = found or []
+
+    except PlaywrightTimeout:
+        print(f"   ⚠️ Таймаут: {job.get('title','?')}")
+    except Exception as e:
+        print(f"   ⚠️ Ошибка: {e}")
+
+    return recruiters
+
+
+def _extract_people_from_search(page) -> list:
+    """
+    Извлекает людей со страницы поиска LinkedIn People.
+    Использует надёжный подход через все /in/ ссылки.
+    """
+    return page.evaluate("""
+        (function(){
+            var results = [], seen = {};
+
+            // Все ссылки на профили
+            var links = document.querySelectorAll('a[href*="/in/"]');
+            for (var i = 0; i < links.length; i++) {
+                var l = links[i];
+                var href = l.getAttribute('href') || '';
+                var url = href.startsWith('http')
+                    ? href.split('?')[0]
+                    : 'https://www.linkedin.com' + href.split('?')[0];
+
+                // Фильтруем нерелевантные ссылки
+                if (!url || seen[url]) continue;
+                if (url.indexOf('/in/') < 0) continue;
+                // Исключаем навигационные ссылки (слишком короткий путь)
+                var parts = url.replace('https://www.linkedin.com/in/', '').split('/');
+                if (!parts[0] || parts[0].length < 3) continue;
+
+                seen[url] = true;
+
+                // Ищем имя: сначала в родительском контейнере карточки
+                var name = '';
+                var role = '';
+                var container = l.closest('li');
+                if (container) {
+                    // Имя — первый span без иконок
+                    var nameSpans = container.querySelectorAll(
+                        'span[aria-hidden="true"], .entity-result__title-line span'
+                    );
+                    for (var j = 0; j < nameSpans.length; j++) {
+                        var t = (nameSpans[j].textContent || '').trim();
+                        if (t.length > 2 && t.indexOf('•') < 0 && t.indexOf('LinkedIn') < 0) {
+                            name = t;
+                            break;
+                        }
+                    }
+                    // Роль — subtitle
+                    var sub = container.querySelector(
+                        '.entity-result__primary-subtitle, ' +
+                        '[class*="primary-subtitle"], ' +
+                        '[class*="subtitle"]'
+                    );
+                    if (sub) role = (sub.textContent || '').trim();
+                }
+
+                // Fallback: берём текст самой ссылки
+                if (!name) {
+                    name = (l.textContent || '').trim().split('\\n')[0].trim();
+                }
+
+                // Полный текст карточки: старые селекторы должности в новом
+                // UI не работают (role приходит пустым), а заголовок профиля
+                // всегда есть в общем тексте — по нему и фильтруем уровень.
+                var raw = container ? (container.innerText || '').trim()
+                                    : (l.innerText || '').trim();
+
+                if (name && name.length > 1 && name !== 'LinkedIn Member') {
+                    results.push({name: name, url: url, role: role, raw: raw});
+                }
+
+                if (results.length >= 5) break;
+            }
+            return results;
+        })()
+    """)
+
+
+def find_company_contacts(page, job: dict) -> list:
+    """
+    Ищет на странице компании:
+    1. HR / Recruiter / Talent Acquisition (1 человек)
+    2. Человека на похожей позиции (для реферала, 1 человек)
+
+    Возвращает список [{name, url, role}] до 2 человек.
+    """
+    company = job.get("company", "")
+    job_title = job.get("title", "")
+    if not company or company == "—":
+        return []
+
+    contacts = []
+    seen_urls = set()
+    from urllib.parse import quote
+
+    # --- Шаг 1: ищем HR через People поиск ---
+    hr_keywords = ["Recruiter", "Talent Acquisition", "HR Manager"]
+
+    for keyword in hr_keywords:
+        if len(contacts) >= 1:
+            break
+        try:
+            search_url = (
+                f"https://www.linkedin.com/search/results/people/"
+                f"?keywords={quote(keyword)}&company={quote(company)}"
+            )
+            page.goto(search_url, wait_until="domcontentloaded", timeout=15000)
+            human_delay(2.5, 3.5)
+
+            if "login" in page.url or "checkpoint" in page.url:
+                break
+
+            page.evaluate("window.scrollBy(0, 600)")
+            human_delay(1.5, 2.0)
+
+            people = _extract_people_from_search(page)
+            print(f"   🔍 [{keyword}] найдено: {len(people)} людей")
+
+            for p in people:
+                if p["url"] not in seen_urls and len(contacts) < 1:
+                    seen_urls.add(p["url"])
+                    name = clean_full_name(p["name"]) or p["name"]
+                    contacts.append({
+                        "name": name,
+                        "url": p["url"],
+                        "role": p.get("role", keyword),
+                        "contact_type": "hr"
+                    })
+                    print(f"   👤 HR найден: {name} ({p.get('role','')})")
+
+        except Exception as e:
+            print(f"   ⚠️ Поиск HR ошибка: {e}")
+            continue
+
+    # --- Шаг 2: ищем человека на похожей позиции (реферал) ---
+    if len(contacts) < 2 and job_title:
+        try:
+            title_words = " ".join(job_title.split()[:3])
+            search_url = (
+                f"https://www.linkedin.com/search/results/people/"
+                f"?keywords={quote(title_words)}&company={quote(company)}"
+            )
+            page.goto(search_url, wait_until="domcontentloaded", timeout=15000)
+            human_delay(2.5, 3.5)
+            page.evaluate("window.scrollBy(0, 600)")
+            human_delay(1.5, 2.0)
+
+            people = _extract_people_from_search(page)
+            print(f"   🔍 [реферал] найдено: {len(people)} людей")
+
+            # Реферал просим у КОЛЛЕГИ-РОВНИ той же специальности: письмо
+            # "передайте мой профиль" от незнакомца руководителю почти всегда
+            # уходит в никуда, а равный по уровню коллега реально может
+            # передать. Сначала ищем точное совпадение по профилю, и только
+            # если таких нет — берём любого не-руководителя.
+            def _headline(person):
+                return f"{person.get('raw', '')} {person.get('role', '')}"
+
+            peers = [p for p in people
+                     if is_peer_level(_headline(p)) and matches_peer_profile(_headline(p))]
+            fallback = [p for p in people if is_peer_level(_headline(p))]
+            skipped = len(people) - len(fallback)
+            if skipped:
+                print(f"   ⏭️  Отсеяно руководителей: {skipped}")
+            if not peers and fallback:
+                print(f"   ℹ️  Коллег того же профиля нет — беру ближайшего не-руководителя")
+
+            for p in (peers or fallback):
+                if p["url"] not in seen_urls and len(contacts) < 2:
+                    seen_urls.add(p["url"])
+                    name = clean_full_name(p["name"]) or p["name"]
+                    contacts.append({
+                        "name": name,
+                        "url": p["url"],
+                        "role": p.get("role", job_title),
+                        "contact_type": "referral"
+                    })
+                    print(f"   👤 Реферал найден: {name} ({p.get('role','')})")
+
+        except Exception as e:
+            print(f"   ⚠️ Поиск реферала ошибка: {e}")
+
+    return contacts
+
+
+def collect_all_jobs(page, max_per_query: int = 15) -> list:
+    all_jobs = []
+    seen = set()
+    for query in SEARCH_QUERIES:
+        for location in SEARCH_LOCATIONS:
+            jobs = search_jobs(page, query, location, max_results=max_per_query)
+            for j in jobs:
+                if j["url"] not in seen:
+                    seen.add(j["url"])
+                    all_jobs.append(j)
+            human_delay(2, 4)
+    print(f"\n📦 Всего уникальных вакансий: {len(all_jobs)}")
+    return all_jobs
+
+
+def get_browser_context(playwright):
+    browser = playwright.chromium.launch(
+        headless=False,
+        args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
+        slow_mo=50,
+    )
+    context = browser.new_context(
+        viewport={"width": 1440, "height": 900},
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        locale="en-US",
+    )
+    # Без обработчика нативный JS-диалог (confirm/beforeunload — LinkedIn
+    # показывает "покинуть страницу с несохранёнными изменениями?", если мы
+    # оставили открытой недописанную форму) вешает Playwright НАВСЕГДА: ни
+    # один page.goto/timeout это не прерывает. Уже приводило к зависанию
+    # бота на 10+ минут без единой строки в логе. accept() пускает переход
+    # дальше вместо того чтобы виснуть в ожидании ответа на диалог.
+    context.on("page", lambda p: p.on("dialog", lambda d: d.accept()))
+    return browser, context
