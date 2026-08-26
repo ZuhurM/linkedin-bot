@@ -314,6 +314,48 @@ def get_btn_type(page: Page) -> str:
     """)
 
 
+def _wait_conversation_history(frame: Frame, target_name: str, attempts: int = 8):
+    """True — история есть, False — её точно нет, None — не удалось понять.
+
+    Отличать «пусто» от «не загрузилось» критично: на нерасрисованной панели
+    любая проверка вернёт «пусто», и человек получит второе письмо.
+    Признак загрузки — появление в панели имени собеседника или служебных
+    подписей диалога.
+    """
+    name_parts = [w for w in re.split(r"[^\w\-]+", (target_name or "")) if len(w) > 2]
+    for _ in range(attempts):
+        try:
+            info = frame.evaluate("""
+                (function(){
+                    var body = document.body ? (document.body.innerText || '') : '';
+                    return {
+                        text: body,
+                        bubbles: document.querySelectorAll(
+                            '.msg-s-event-listitem, [class*="msg-s-event"], ' +
+                            '[class*="message-item"], li[class*="event"]').length
+                    };
+                })()
+            """) or {}
+        except Exception:
+            info = {}
+
+        text = info.get("text") or ""
+        if info.get("bubbles"):
+            return True
+        # следы отправленных сообщений и разделители дат
+        if re.search(r"You sent|Вы отправили|has been deleted|"
+                     r"\bTODAY\b|\bYESTERDAY\b|Sent \d", text):
+            return True
+
+        loaded = ("Write a message" in text or "Enter message recipients" in text
+                  or any(p in text for p in name_parts))
+        if loaded:
+            # панель отрисовалась, следов переписки нет — контакт новый
+            return False
+        human_delay(1.0, 1.6)
+    return None
+
+
 def has_existing_conversation(page: Page, recruiter_url: str) -> bool:
     """
     Проверяет есть ли реальная переписка. Требует открыть чат — LinkedIn не
@@ -393,16 +435,21 @@ def has_existing_conversation(page: Page, recruiter_url: str) -> bool:
                 print(f"   ⚠️ {why} — статус переписки не подтверждён, считаю новым контактом")
                 close_all_chats(page)
                 return False
-            try:
-                has_msgs = frame.evaluate(
-                    "document.querySelectorAll('.msg-s-event-listitem, [class*=\"msg-s-event\"]').length > 0"
-                )
-                if has_msgs:
-                    print(f"   🔍 Сообщения найдены (чат подтверждён) → переписка есть")
-                    close_all_chats(page)
-                    return True
-            except Exception:
-                pass
+
+            # Панель диалога подгружается с задержкой. Раньше проверка
+            # срабатывала сразу и на пустой ещё панели делала вывод «истории
+            # нет» — из-за этого человеку уходило ВТОРОЕ письмо. Поэтому
+            # различаем «переписки нет» и «тред ещё не отрисовался»: ждём,
+            # пока в панели появится хоть что-то предметное.
+            history = _wait_conversation_history(frame, target_name)
+            if history is True:
+                print("   🔍 Найдена история переписки → уже писали")
+                close_all_chats(page)
+                return True
+            if history is None:
+                print("   ⚠️ Панель диалога не загрузилась — не рискую, считаю что писали")
+                close_all_chats(page)
+                return True
 
         print(f"   🔍 Ничего не найдено → считаем новым контактом")
         close_all_chats(page)
