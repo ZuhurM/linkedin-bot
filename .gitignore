@@ -1,17 +1,15 @@
-# Секреты и личные данные — НЕ коммитим.
-# config.py содержит API-ключ и пароль LinkedIn открытым текстом,
-# cookies дают полный доступ к аккаунту, лог — переписку с людьми.
+# Секреты и личные данные — в репозиторий не попадают
 config.py
 linkedin_cookies.json
+cv*.pdf
+
+# Результаты работы
 log.csv
-*.pdf
+dry_run_output.txt
 
 # Окружение
 venv/
 __pycache__/
 *.pyc
-
-# Служебное
 .DS_Store
 .idea/
-dry_run_output.txt
