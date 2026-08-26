@@ -10,9 +10,9 @@ from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS
 from linkedin_search import get_browser_context, login, load_cookies, is_logged_in, collect_all_jobs, get_recruiters_from_job, find_company_contacts
 from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance)
-from linkedin_sender import (send_connection_request, has_existing_conversation,
-                             get_connection_degree, send_via_message,
-                             dismiss_popups, human_delay)
+from linkedin_sender import (send_connection_request, fetch_conversation_names,
+                             already_in_conversations, get_connection_degree,
+                             send_via_message, dismiss_popups, human_delay)
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary)
@@ -139,6 +139,14 @@ def main():
         else:
             login(page, context)
 
+        # Список тех, с кем уже есть переписка — одной страницей на прогон.
+        # Раньше это проверялось для каждого контакта заходом на профиль и
+        # кликом по Message, но там открывается ПУСТОЕ окно написания без
+        # истории, поэтому проверка врала и человек получал второе письмо.
+        print("\n💬 Собираю список существующих переписок...")
+        known_convos = fetch_conversation_names(page)
+        print(f"   найдено диалогов: {len(known_convos)}")
+
         # Сначала дожимаем тех, кто уже принял запрос: у них шанс на ответ
         # выше, чем у нового холодного контакта.
         used = follow_up_accepted(page, messages_left, sent_urls)
@@ -208,7 +216,7 @@ def main():
 
                     print(f"\n   → {contact['name']} ({contact.get('role','')}) [{contact.get('contact_type','')}]")
 
-                    if has_existing_conversation(page, contact["url"]):
+                    if already_in_conversations(contact["name"], known_convos):
                         print(f"   ⏭️  Уже есть переписка — пропускаю")
                         sent_urls.add(contact["url"])
                         continue
@@ -275,8 +283,7 @@ def main():
                     break
 
                 print(f"\n   → {recruiter['name']}")
-                # Быстрая проверка — открываем профиль и смотрим есть ли чат
-                if has_existing_conversation(page, recruiter["url"]):
+                if already_in_conversations(recruiter["name"], known_convos):
                     print(f"   ⏭️  Уже есть переписка — пропускаю")
                     sent_urls.add(recruiter["url"])
                     continue

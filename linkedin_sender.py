@@ -356,6 +356,90 @@ def _wait_conversation_history(frame: Frame, target_name: str, attempts: int = 8
     return None
 
 
+def _norm_name(name: str) -> str:
+    """Имя в сравнимый вид: без пунктуации, регистра и лишних пробелов."""
+    return " ".join(re.sub(r"[^\w\s-]", " ", (name or "").lower()).split())
+
+
+def fetch_conversation_names(page: Page, scroll_rounds: int = 6) -> set:
+    """Имена всех, с кем уже есть переписка — со страницы мессенджера.
+
+    Зачем отдельно от лога: лог можно потерять (у нас так и вышло — после
+    пересоздания log.csv человек получил второе письмо). А проверять историю
+    через кнопку Message на профиле нельзя: она открывает ПУСТОЕ окно
+    написания, в котором истории нет вообще (проверено: тред содержит ~200
+    символов служебного текста), поэтому любая проверка там врёт.
+
+    Одна страница за прогон вместо захода на профиль под каждого контакта.
+    """
+    names = set()
+    try:
+        page.goto("https://www.linkedin.com/messaging/",
+                  wait_until="domcontentloaded", timeout=30000)
+        human_delay(4, 6)
+
+        for _ in range(scroll_rounds):
+            found = page.evaluate("""
+                (function(){
+                    var out = [];
+                    document.querySelectorAll('li').forEach(function(li){
+                        var lines = (li.innerText || '').trim().split('\\n')
+                                      .map(function(s){ return s.trim(); })
+                                      .filter(Boolean);
+                        if (!lines.length) return;
+                        // строка диалога: где-то есть время/дата
+                        var hasTime = lines.some(function(l){
+                            return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
+                                || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
+                                || /ago$/.test(l);
+                        });
+                        if (!hasTime) return;
+                        for (var i = 0; i < lines.length; i++) {
+                            var l = lines[i];
+                            if (/^\\d?\\d:\\d\\d/.test(l) || /^Status is/.test(l)) continue;
+                            if (l.length > 1 && l.length < 60) { out.push(l); break; }
+                        }
+                    });
+                    return out;
+                })()
+            """) or []
+            names.update(found)
+
+            page.evaluate("""
+                (function(){
+                    var li = document.querySelector('li');
+                    var el = li, box = null;
+                    while (el && el !== document.body) {
+                        if (el.scrollHeight > el.clientHeight + 40) { box = el; break; }
+                        el = el.parentElement;
+                    }
+                    if (box) box.scrollTop = box.scrollTop + box.clientHeight * 0.9;
+                    else window.scrollBy(0, 600);
+                })()
+            """)
+            human_delay(1.2, 2.0)
+    except Exception as e:
+        print(f"   ⚠️ Не удалось получить список переписок: {str(e)[:90]}")
+        return set()
+
+    cleaned = {_norm_name(n) for n in names}
+    cleaned = {n for n in cleaned if len(n) > 2 and "status is" not in n}
+    return cleaned
+
+
+def already_in_conversations(name: str, known: set) -> bool:
+    """Есть ли уже переписка с этим человеком (по имени из списка диалогов)."""
+    if not known:
+        return False
+    n = _norm_name(name)
+    if not n:
+        return False
+    if n in known:
+        return True
+    # имя из поиска может быть длиннее/короче (титулы, сертификаты)
+    return any(n in k or k in n for k in known if len(k) > 4)
+
+
 def has_existing_conversation(page: Page, recruiter_url: str) -> bool:
     """
     Проверяет есть ли реальная переписка. Требует открыть чат — LinkedIn не
