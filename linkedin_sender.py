@@ -573,6 +573,63 @@ def _slug_of(url: str) -> str:
     return (m.group(1) if m else "").lower()
 
 
+def _premium_paywall(page: Page) -> bool:
+    """LinkedIn показал заглушку «напиши через Premium» вместо поля ввода.
+
+    Главная причина, по которой письма не уходят: писать не-контактам без
+    Premium нельзя. Раньше это выглядело как «Фрейм чата не найден» и бот
+    тратил попытки на ожидание и повторы — хотя ждать нечего, поля ввода на
+    странице нет вовсе. Распознаём явно и сразу уходим на connect.
+    """
+    try:
+        return bool(page.evaluate("""
+            (function(){
+                var t = (document.body ? document.body.innerText : '') || '';
+                var hasEditor = !!document.querySelector(
+                    '[contenteditable="true"], textarea');
+                if (hasEditor) return false;
+                return /message .* with Premium|with Premium|Try Premium|InMail/i.test(t);
+            })()
+        """))
+    except Exception:
+        return False
+
+
+def _own_message_link(page: Page) -> tuple:
+    """(ссылка на переписку с владельцем профиля, его URN).
+
+    Кнопка Message — это <a href="/messaging/compose/?...&recipient=URN">.
+    Ссылка САМОГО профиля отличается пустым aria-label: у кнопок из блоков
+    «похожие люди» стоит aria-label="Message <Имя>". Раньше бот кликал по
+    кнопке и надеялся, что LinkedIn откроет нужный чат, но если уже был
+    открыт чужой тред, он там и оставался — письма не уходили никому.
+    Переход по прямой ссылке снимает эту неопределённость, а URN из неё
+    даёт точную проверку адресата.
+    """
+    try:
+        href = page.evaluate("""
+            (function(){
+                var scope = document.querySelector('main') || document.body;
+                var links = scope.querySelectorAll('a[href*="/messaging/compose/"]');
+                for (var i = 0; i < links.length; i++) {
+                    var aria = (links[i].getAttribute('aria-label') || '').trim();
+                    var txt = (links[i].innerText || '').trim();
+                    // у ссылки владельца профиля aria-label пустой
+                    if (!aria && txt === 'Message') return links[i].getAttribute('href');
+                }
+                return null;
+            })()
+        """)
+    except Exception:
+        href = None
+    if not href:
+        return None, ""
+    if href.startswith("/"):
+        href = "https://www.linkedin.com" + href
+    m = re.search(r"[?&]recipient=([^&]+)", href)
+    return href, (m.group(1) if m else "")
+
+
 def _profile_urns(page: Page) -> set:
     """URN-идентификаторы (ACoAA...) со страницы профиля.
 
@@ -688,6 +745,22 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
 
         target_name = _profile_name(page)
         target_urns = _profile_urns(page)
+
+        # Открываем переписку прямой ссылкой — надёжнее клика (см. коммент
+        # к _own_message_link). URN оттуда же даёт точную сверку адресата.
+        compose_url, own_urn = _own_message_link(page)
+        if own_urn:
+            target_urns = {own_urn}
+        if compose_url:
+            try:
+                page.goto(compose_url, wait_until="domcontentloaded", timeout=20000)
+                human_delay(2.5, 3.5)
+                dismiss_popups(page)
+                if _premium_paywall(page):
+                    return {"success": False,
+                            "reason": "LinkedIn требует Premium для письма этому человеку"}
+            except Exception as e:
+                print(f"   ⚠️ Переход к переписке не удался: {str(e)[:80]}")
 
         # Кликаем Message
         clicked = page.evaluate("""
