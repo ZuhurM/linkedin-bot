@@ -751,6 +751,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
         compose_url, own_urn = _own_message_link(page)
         if own_urn:
             target_urns = {own_urn}
+        opened = False
         if compose_url:
             try:
                 page.goto(compose_url, wait_until="domcontentloaded", timeout=20000)
@@ -759,25 +760,30 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
                 if _premium_paywall(page):
                     return {"success": False,
                             "reason": "LinkedIn требует Premium для письма этому человеку"}
+                opened = True
             except Exception as e:
                 print(f"   ⚠️ Переход к переписке не удался: {str(e)[:80]}")
 
-        # Кликаем Message
-        clicked = page.evaluate("""
-            (function(){
-                var btns = document.querySelectorAll('button, a');
-                for (var i = 0; i < btns.length; i++) {
-                    var txt = (btns[i].innerText || btns[i].textContent || '').trim();
-                    var label = (btns[i].getAttribute('aria-label') || '').trim();
-                    if (txt === 'Message' || label === 'Message') { btns[i].click(); return true; }
-                }
-                return false;
-            })()
-        """)
-        if not clicked:
-            return {"success": False, "reason": "Кнопка Message не найдена"}
-
-        human_delay(2, 3)
+        # Кликаем Message только если НЕ перешли по прямой ссылке: после
+        # перехода мы уже на странице переписки, кнопки Message там нет —
+        # попытка её кликнуть заваливала отправку тем, кто принял запрос.
+        if not opened:
+            clicked = page.evaluate("""
+                (function(){
+                    var scope = document.querySelector('main') || document.body;
+                    var btns = scope.querySelectorAll('button, a');
+                    for (var i = 0; i < btns.length; i++) {
+                        var txt = (btns[i].innerText || btns[i].textContent || '').trim();
+                        var label = (btns[i].getAttribute('aria-label') || '').trim();
+                        if (txt === 'Message' || label === 'Message' ||
+                            label.indexOf('Message ') === 0) { btns[i].click(); return true; }
+                    }
+                    return false;
+                })()
+            """)
+            if not clicked:
+                return {"success": False, "reason": "Кнопка Message не найдена"}
+            human_delay(2, 3)
 
         # Находим фрейм с чатом
         msg_frame = None
