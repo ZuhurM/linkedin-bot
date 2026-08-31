@@ -1221,6 +1221,40 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
         return {"success": False, "reason": f"Connect ошибка: {str(e)[:200]}"}
 
 
+_READ_DIALOG_JS = """
+    (function(){
+        var dlg = document.querySelector('[role="dialog"], .artdeco-modal');
+        if (!dlg) return null;
+        var buttons = [];
+        dlg.querySelectorAll('button').forEach(function(b){
+            var t = (b.getAttribute('aria-label') || b.innerText || '').trim();
+            if (!t) return;
+            buttons.push({
+                text: t.slice(0, 60),
+                disabled: !!b.disabled || b.getAttribute('aria-disabled') === 'true'
+            });
+        });
+        return {
+            text: (dlg.innerText || '').trim().slice(0, 500),
+            buttons: buttons.slice(0, 8),
+            inputs: dlg.querySelectorAll('input, textarea').length
+        };
+    })()
+"""
+
+
+def _dialog_state(page: Page):
+    """Что сейчас показывает модалка приглашения. Снимать ДО get_btn_type.
+
+    get_btn_type первым делом жмёт Dismiss/Close, поэтому к моменту разбора
+    причины отказа модалки уже нет — диагностика молчала именно из-за этого.
+    """
+    try:
+        return page.evaluate(_READ_DIALOG_JS)
+    except Exception:
+        return None
+
+
 def _finish_connect(page: Page, profile_url: str = None) -> dict:
     """Дожимает диалог приглашения: отправляет БЕЗ записки и проверяет факт.
 
@@ -1237,20 +1271,52 @@ def _finish_connect(page: Page, profile_url: str = None) -> dict:
         except PlaywrightTimeout:
             continue
         if btn and btn.is_visible():
+            # Часть профилей (обычно 3rd+) требует ввести email адресата:
+            # диалог выглядит обычным, но кнопка отправки заблокирована.
+            # Клик по ней «проходит», запрос не уходит, тоста с причиной нет.
+            if btn.get_attribute("disabled") is not None or \
+                    btn.get_attribute("aria-disabled") == "true":
+                before = _dialog_state(page)
+                page.keyboard.press("Escape")
+                extra = f": {before['text'][:120]}" if before else ""
+                return {"success": False,
+                        "reason": f"LinkedIn заблокировал кнопку отправки приглашения{extra}"}
+
+            before = _dialog_state(page)
             if not _robust_click(page, btn):
                 continue
             human_delay(1.0, 1.8)
+            after = _dialog_state(page)
+
             if _verify_connect_sent(page, profile_url):
                 return {"success": True, "action": "connect",
                         "reason": "Connect-запрос отправлен и подтверждён (Pending)"}
+
+            # Не ушло — печатаем состояние диалога, снятое ДО очистки модалок.
+            for tag, state in (("до клика", before), ("после клика", after)):
+                if not state:
+                    print(f"   🔍 модалка {tag}: нет")
+                    continue
+                btns = ", ".join(
+                    f"{b['text']}{' [ЗАБЛОКИРОВАНА]' if b['disabled'] else ''}"
+                    for b in state["buttons"])
+                print(f"   🔍 модалка {tag}: поля={state['inputs']} | кнопки: {btns}")
+                print(f"      текст: {state['text'][:200]}")
             return {"success": False,
                     "reason": "Клик прошёл, но LinkedIn не показал Pending — запрос НЕ отправлен"}
 
     # Диалога подтверждения может не быть: часть профилей отправляет запрос
     # сразу по клику Connect. Проверяем факт напрямую.
+    state = _dialog_state(page)
     if _verify_connect_sent(page, profile_url):
         return {"success": True, "action": "connect",
                 "reason": "Connect-запрос отправлен и подтверждён (Pending)"}
+    if state:
+        btns = ", ".join(
+            f"{b['text']}{' [ЗАБЛОКИРОВАНА]' if b['disabled'] else ''}"
+            for b in state["buttons"])
+        print(f"   🔍 модалка без кнопки отправки: поля={state['inputs']} | кнопки: {btns}")
+        print(f"      текст: {state['text'][:200]}")
     return {"success": False, "reason": "Не удалось найти кнопку отправки Connect"}
 
 
