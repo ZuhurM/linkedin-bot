@@ -18,7 +18,7 @@ from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_connects_last_week, print_summary)
 
 
-def follow_up_accepted(page, remaining: int, sent_urls: set) -> int:
+def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> int:
     """Пишет тем, кто ПРИНЯЛ наш запрос в контакты. Возвращает число попыток.
 
     Раньше такие люди навсегда оседали в очереди: connect ушёл, а сообщение
@@ -46,6 +46,13 @@ def follow_up_accepted(page, remaining: int, sent_urls: set) -> int:
         if attempts >= remaining:
             print("   ⏹  Лимит на сегодня исчерпан — остальных проверю в следующий раз")
             break
+        # Очередь строится по логу, а лог может врать (мы его уже теряли).
+        # Живой список диалогов — источник поважнее.
+        if already_in_conversations(rec["name"], known_convos):
+            print(f"   ⏭  {rec['name'][:32]} — переписка уже есть, пропускаю")
+            sent_urls.add(rec["url"])
+            continue
+
         try:
             page.goto(rec["url"], wait_until="domcontentloaded", timeout=20000)
             human_delay(2, 3)
@@ -147,9 +154,18 @@ def main():
         known_convos = fetch_conversation_names(page)
         print(f"   найдено диалогов: {len(known_convos)}")
 
+        # Без этого списка любая отправка — лотерея: не зная, кому уже
+        # писали, бот пишет повторно (так вышло дважды). Лучше не сделать
+        # ничего, чем прислать человеку второе письмо.
+        if not known_convos.ok:
+            print("\n🛑 Список переписок не собран — прогон остановлен.")
+            print("   Отправлять письма вслепую нельзя: рискуем написать повторно.")
+            browser.close()
+            return
+
         # Сначала дожимаем тех, кто уже принял запрос: у них шанс на ответ
         # выше, чем у нового холодного контакта.
-        used = follow_up_accepted(page, messages_left, sent_urls)
+        used = follow_up_accepted(page, messages_left, sent_urls, known_convos)
         messages_left -= used
         if messages_left <= 0:
             print("\n✅ Дневной лимит сообщений израсходован на дожим принявших.")

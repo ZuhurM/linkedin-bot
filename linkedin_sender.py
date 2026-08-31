@@ -361,7 +361,87 @@ def _norm_name(name: str) -> str:
     return " ".join(re.sub(r"[^\w\s-]", " ", (name or "").lower()).split())
 
 
-def fetch_conversation_names(page: Page, scroll_rounds: int = 6) -> set:
+_FIND_CONVERSATION_BOX_JS = """
+    (function(){
+        // Строка диалога — это li со ссылкой на тред. Ищем ближайшего
+        // скроллящегося предка таких li и берём тот, что держит их больше
+        // всех: это и есть список переписок.
+        //
+        // Раньше здесь стояло document.querySelector('li') — ПЕРВЫЙ li на
+        // странице. На мессенджере это пункт глобальной навигации, а не
+        // диалог, поэтому наверх шли от него и скроллили чужой контейнер.
+        // Список не двигался вообще: бот видел только тех, кто помещался на
+        // экран, а всем, кто ниже, писал повторно.
+        var counts = new Map();
+        document.querySelectorAll('li').forEach(function(li){
+            if (!li.querySelector('a[href*="/messaging/thread/"]')) return;
+            var el = li.parentElement;
+            while (el && el !== document.body) {
+                if (el.scrollHeight > el.clientHeight + 40) {
+                    counts.set(el, (counts.get(el) || 0) + 1);
+                    return;
+                }
+                el = el.parentElement;
+            }
+        });
+        var box = null, best = 0;
+        counts.forEach(function(n, el){ if (n > best) { best = n; box = el; } });
+        return box;
+    })()
+"""
+
+_READ_CONVERSATIONS_JS = """
+    (function(){
+        var out = [];
+        document.querySelectorAll('li').forEach(function(li){
+            var thread = li.querySelector('a[href*="/messaging/thread/"]');
+            var lines = (li.innerText || '').trim().split('\\n')
+                          .map(function(s){ return s.trim(); })
+                          .filter(Boolean);
+            if (!lines.length) return;
+            if (!thread) {
+                // запасной путь, если разметка треда сменилась: строка с датой
+                var hasTime = lines.some(function(l){
+                    return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
+                        || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
+                        || /ago$/.test(l);
+                });
+                if (!hasTime) return;
+            }
+            var name = "";
+            for (var i = 0; i < lines.length; i++) {
+                var l = lines[i];
+                if (/^\\d?\\d:\\d\\d/.test(l) || /^Status is/.test(l)) continue;
+                if (l.length > 1 && l.length < 60) { name = l; break; }
+            }
+            if (!name) return;
+            var img = li.querySelector('img[alt]');
+            out.push({name: name, alt: img ? img.getAttribute('alt') : ""});
+        });
+        return out;
+    })()
+"""
+
+
+class KnownConversations:
+    """С кем уже есть переписка + признак того, что список реально собран.
+
+    Признак `ok` важнее самих имён: раньше при сбое возвращался пустой set,
+    а already_in_conversations на пустом списке отвечала "не писали" — то
+    есть защита от повторного письма молча выключалась ровно тогда, когда
+    была нужнее всего. Теперь при ok=False прогон останавливается.
+    """
+
+    def __init__(self, names=None, ok=False, rows=0):
+        self.names = names or set()
+        self.ok = ok
+        self.rows = rows
+
+    def __len__(self):
+        return len(self.names)
+
+
+def fetch_conversation_names(page: Page, max_scrolls: int = 40) -> KnownConversations:
     """Имена всех, с кем уже есть переписка — со страницы мессенджера.
 
     Зачем отдельно от лога: лог можно потерять (у нас так и вышло — после
@@ -370,7 +450,9 @@ def fetch_conversation_names(page: Page, scroll_rounds: int = 6) -> set:
     написания, в котором истории нет вообще (проверено: тред содержит ~200
     символов служебного текста), поэтому любая проверка там врёт.
 
-    Одна страница за прогон вместо захода на профиль под каждого контакта.
+    Список виртуализирован: без прокрутки в DOM лежит лишь первый экран, и
+    старые переписки не видны. Поэтому крутим до конца, а не фиксированное
+    число раз — иначе люди из нижней части списка получают второе письмо.
     """
     names = set()
     try:
@@ -378,66 +460,64 @@ def fetch_conversation_names(page: Page, scroll_rounds: int = 6) -> set:
                   wait_until="domcontentloaded", timeout=30000)
         human_delay(4, 6)
 
-        for _ in range(scroll_rounds):
-            found = page.evaluate("""
-                (function(){
-                    var out = [];
-                    document.querySelectorAll('li').forEach(function(li){
-                        var lines = (li.innerText || '').trim().split('\\n')
-                                      .map(function(s){ return s.trim(); })
-                                      .filter(Boolean);
-                        if (!lines.length) return;
-                        // строка диалога: где-то есть время/дата
-                        var hasTime = lines.some(function(l){
-                            return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
-                                || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
-                                || /ago$/.test(l);
-                        });
-                        if (!hasTime) return;
-                        for (var i = 0; i < lines.length; i++) {
-                            var l = lines[i];
-                            if (/^\\d?\\d:\\d\\d/.test(l) || /^Status is/.test(l)) continue;
-                            if (l.length > 1 && l.length < 60) { out.push(l); break; }
-                        }
-                    });
-                    return out;
-                })()
-            """) or []
-            names.update(found)
+        box = page.evaluate_handle(_FIND_CONVERSATION_BOX_JS)
+        if not box.as_element():
+            print("   ⚠️ Не нашёл контейнер списка диалогов")
+            return KnownConversations(ok=False)
 
-            page.evaluate("""
-                (function(){
-                    var li = document.querySelector('li');
-                    var el = li, box = null;
-                    while (el && el !== document.body) {
-                        if (el.scrollHeight > el.clientHeight + 40) { box = el; break; }
-                        el = el.parentElement;
-                    }
-                    if (box) box.scrollTop = box.scrollTop + box.clientHeight * 0.9;
-                    else window.scrollBy(0, 600);
-                })()
+        stale_rounds = 0
+        for _ in range(max_scrolls):
+            for row in page.evaluate(_READ_CONVERSATIONS_JS) or []:
+                for value in (row.get("name"), row.get("alt")):
+                    n = _norm_name(value)
+                    if len(n) > 2 and "status is" not in n:
+                        names.add(n)
+
+            before = len(names)
+            at_bottom = box.evaluate("""
+                (el) => {
+                    el.scrollTop = el.scrollTop + el.clientHeight * 0.85;
+                    return el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+                }
             """)
-            human_delay(1.2, 2.0)
+            human_delay(1.0, 1.8)
+
+            # Догружается порциями: низ списка сам по себе не конец, ждём
+            # ещё пару кругов — вдруг подтянутся новые строки.
+            if at_bottom and len(names) == before:
+                stale_rounds += 1
+                if stale_rounds >= 2:
+                    break
+            else:
+                stale_rounds = 0
     except Exception as e:
         print(f"   ⚠️ Не удалось получить список переписок: {str(e)[:90]}")
-        return set()
+        return KnownConversations(ok=False)
 
-    cleaned = {_norm_name(n) for n in names}
-    cleaned = {n for n in cleaned if len(n) > 2 and "status is" not in n}
-    return cleaned
+    if not names:
+        # Пустой мессенджер возможен, но у нас в логе есть отправленные
+        # письма — значит скорее сломался разбор, чем правда нет переписок.
+        print("   ⚠️ Список диалогов пуст — не доверяю результату")
+        return KnownConversations(ok=False)
+
+    return KnownConversations(names=names, ok=True, rows=len(names))
 
 
-def already_in_conversations(name: str, known: set) -> bool:
+def already_in_conversations(name: str, known: KnownConversations) -> bool:
     """Есть ли уже переписка с этим человеком (по имени из списка диалогов)."""
-    if not known:
-        return False
+    if not isinstance(known, KnownConversations):   # старый вызов с set
+        known = KnownConversations(names=set(known or ()), ok=bool(known))
+    if not known.ok:
+        # Список не собран — считаем, что переписка есть. Пропустить письмо
+        # не страшно, отправить второе — страшно.
+        return True
     n = _norm_name(name)
     if not n:
-        return False
-    if n in known:
+        return True
+    if n in known.names:
         return True
     # имя из поиска может быть длиннее/короче (титулы, сертификаты)
-    return any(n in k or k in n for k in known if len(k) > 4)
+    return any(n in k or k in n for k in known.names if len(k) > 4)
 
 
 def has_existing_conversation(page: Page, recruiter_url: str) -> bool:
