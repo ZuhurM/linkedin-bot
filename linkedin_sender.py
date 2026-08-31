@@ -363,18 +363,30 @@ def _norm_name(name: str) -> str:
 
 _FIND_CONVERSATION_BOX_JS = """
     (function(){
-        // Строка диалога — это li со ссылкой на тред. Ищем ближайшего
-        // скроллящегося предка таких li и берём тот, что держит их больше
-        // всех: это и есть список переписок.
+        // Список переписок — единственный скроллящийся контейнер, набитый
+        // строками с датой ("Aug 30", "3:22 PM"). Ссылок на тред в разметке
+        // нет ни одной, поэтому опознаём строки именно по дате.
         //
         // Раньше здесь стояло document.querySelector('li') — ПЕРВЫЙ li на
-        // странице. На мессенджере это пункт глобальной навигации, а не
+        // странице. На мессенджере это "Home" из глобальной навигации, а не
         // диалог, поэтому наверх шли от него и скроллили чужой контейнер.
         // Список не двигался вообще: бот видел только тех, кто помещался на
         // экран, а всем, кто ниже, писал повторно.
+        var known = document.querySelector(
+            'ul.msg-conversations-container__conversations-list');
+        if (known) return known;
+
+        function isRow(li){
+            return (li.innerText || '').split('\\n').some(function(l){
+                l = l.trim();
+                return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
+                    || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
+                    || /ago$/.test(l);
+            });
+        }
         var counts = new Map();
         document.querySelectorAll('li').forEach(function(li){
-            if (!li.querySelector('a[href*="/messaging/thread/"]')) return;
+            if (!isRow(li)) return;
             var el = li.parentElement;
             while (el && el !== document.body) {
                 if (el.scrollHeight > el.clientHeight + 40) {
@@ -390,24 +402,23 @@ _FIND_CONVERSATION_BOX_JS = """
     })()
 """
 
-_READ_CONVERSATIONS_JS = """
-    (function(){
+# Читаем строки ТОЛЬКО внутри найденного контейнера. Раньше сканировались все
+# li страницы, а туда попадает и открытый справа тред (msg-s-message-list) —
+# оттуда в список "с кем есть переписка" лезли куски чужих сообщений.
+_READ_ROWS_JS = """
+    (box) => {
         var out = [];
-        document.querySelectorAll('li').forEach(function(li){
-            var thread = li.querySelector('a[href*="/messaging/thread/"]');
+        box.querySelectorAll('li').forEach(function(li){
             var lines = (li.innerText || '').trim().split('\\n')
                           .map(function(s){ return s.trim(); })
                           .filter(Boolean);
             if (!lines.length) return;
-            if (!thread) {
-                // запасной путь, если разметка треда сменилась: строка с датой
-                var hasTime = lines.some(function(l){
-                    return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
-                        || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
-                        || /ago$/.test(l);
-                });
-                if (!hasTime) return;
-            }
+            var hasTime = lines.some(function(l){
+                return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
+                    || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
+                    || /ago$/.test(l);
+            });
+            if (!hasTime) return;
             var name = "";
             for (var i = 0; i < lines.length; i++) {
                 var l = lines[i];
@@ -419,7 +430,7 @@ _READ_CONVERSATIONS_JS = """
             out.push({name: name, alt: img ? img.getAttribute('alt') : ""});
         });
         return out;
-    })()
+    }
 """
 
 
@@ -466,27 +477,34 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 40) -> KnownConversa
             return KnownConversations(ok=False)
 
         stale_rounds = 0
+        seen_before = -1
         for _ in range(max_scrolls):
-            for row in page.evaluate(_READ_CONVERSATIONS_JS) or []:
+            for row in box.evaluate(_READ_ROWS_JS) or []:
                 for value in (row.get("name"), row.get("alt")):
                     n = _norm_name(value)
                     if len(n) > 2 and "status is" not in n:
                         names.add(n)
 
-            before = len(names)
+            # Прирост считаем МЕЖДУ кругами. Сравнивать длину до и после
+            # скролла в одном круге бессмысленно: между этими двумя точками
+            # ничего не читается, условие всегда истинно, и цикл обрывался
+            # у первого низа — трое самых старых собеседников не попадали
+            # в список и рисковали получить второе письмо.
+            grew = len(names) > seen_before
+            seen_before = len(names)
+
             at_bottom = box.evaluate("""
                 (el) => {
                     el.scrollTop = el.scrollTop + el.clientHeight * 0.85;
                     return el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
                 }
             """)
-            human_delay(1.0, 1.8)
+            # У низа списка ждём дольше: там подгружается следующая порция.
+            human_delay(2.5, 3.5) if at_bottom else human_delay(1.0, 1.8)
 
-            # Догружается порциями: низ списка сам по себе не конец, ждём
-            # ещё пару кругов — вдруг подтянутся новые строки.
-            if at_bottom and len(names) == before:
+            if at_bottom and not grew:
                 stale_rounds += 1
-                if stale_rounds >= 2:
+                if stale_rounds >= 3:
                     break
             else:
                 stale_rounds = 0
