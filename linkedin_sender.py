@@ -452,7 +452,7 @@ class KnownConversations:
         return len(self.names)
 
 
-def fetch_conversation_names(page: Page, max_scrolls: int = 40) -> KnownConversations:
+def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConversations:
     """Имена всех, с кем уже есть переписка — со страницы мессенджера.
 
     Зачем отдельно от лога: лог можно потерять (у нас так и вышло — после
@@ -493,9 +493,14 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 40) -> KnownConversa
             grew = len(names) > seen_before
             seen_before = len(names)
 
+            # Шаг 1.2 экрана при потолке в 150 кругов. Было 0.85 при 40:
+            # запаса хватало ровно впритык на ~290 диалогов, и стоило
+            # подгрузке подтормозить — обрывались на 229 из 287. Шаг больше
+            # экрана не берём: если LinkedIn выкидывает уехавшие строки из
+            # DOM, крупный прыжок пронесёт мимо непрочитанных.
             at_bottom = box.evaluate("""
                 (el) => {
-                    el.scrollTop = el.scrollTop + el.clientHeight * 0.85;
+                    el.scrollTop = el.scrollTop + el.clientHeight * 1.2;
                     return el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
                 }
             """)
