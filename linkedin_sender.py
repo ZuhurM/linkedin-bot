@@ -1248,13 +1248,52 @@ _READ_DIALOG_JS = """
 """
 
 
-def _dialog_state(page: Page):
-    """Что сейчас показывает модалка приглашения. Снимать ДО get_btn_type.
+# Окружение конкретной кнопки, а не «модалки вообще». Поиск по
+# [role=dialog]/.artdeco-modal возвращал null даже там, где кнопка отправки
+# была найдена и нажата: LinkedIn держит её вне таких контейнеров. От самой
+# кнопки промахнуться нельзя.
+_READ_AROUND_BTN_JS = """
+    (btn) => {
+        if (!btn || !btn.isConnected) return {gone: true};
+        var box = btn;
+        for (var i = 0; i < 6 && box.parentElement; i++) box = box.parentElement;
+        var buttons = [];
+        box.querySelectorAll('button, a[role="button"]').forEach(function(b){
+            var t = (b.getAttribute('aria-label') || b.innerText || '').trim();
+            if (!t) return;
+            buttons.push({
+                text: t.slice(0, 60),
+                disabled: !!b.disabled || b.getAttribute('aria-disabled') === 'true'
+            });
+        });
+        var r = btn.getBoundingClientRect();
+        return {
+            gone: false,
+            btnDisabled: !!btn.disabled || btn.getAttribute('aria-disabled') === 'true',
+            btnRect: [Math.round(r.x), Math.round(r.y),
+                      Math.round(r.width), Math.round(r.height)],
+            onTop: document.elementFromPoint(r.x + r.width / 2,
+                                             r.y + r.height / 2) === btn
+                   || btn.contains(document.elementFromPoint(r.x + r.width / 2,
+                                                            r.y + r.height / 2)),
+            text: (box.innerText || '').trim().slice(0, 400),
+            buttons: buttons.slice(0, 10),
+            inputs: box.querySelectorAll('input, textarea').length
+        };
+    }
+"""
 
-    get_btn_type первым делом жмёт Dismiss/Close, поэтому к моменту разбора
-    причины отказа модалки уже нет — диагностика молчала именно из-за этого.
+
+def _dialog_state(page: Page, btn=None):
+    """Что происходит вокруг кнопки отправки приглашения.
+
+    Снимать ДО get_btn_type: тот первым делом жмёт Dismiss/Close, и к
+    моменту разбора причины на странице уже ничего нет — из-за этого
+    диагностика сначала печатала пустоту.
     """
     try:
+        if btn is not None:
+            return btn.evaluate(_READ_AROUND_BTN_JS)
         return page.evaluate(_READ_DIALOG_JS)
     except Exception:
         return None
@@ -1281,31 +1320,39 @@ def _finish_connect(page: Page, profile_url: str = None) -> dict:
             # Клик по ней «проходит», запрос не уходит, тоста с причиной нет.
             if btn.get_attribute("disabled") is not None or \
                     btn.get_attribute("aria-disabled") == "true":
-                before = _dialog_state(page)
+                before = _dialog_state(page, btn)
                 page.keyboard.press("Escape")
                 extra = f": {before['text'][:120]}" if before else ""
                 return {"success": False,
                         "reason": f"LinkedIn заблокировал кнопку отправки приглашения{extra}"}
 
-            before = _dialog_state(page)
+            print(f"   🔍 кнопка отправки найдена по: {sel}")
+            before = _dialog_state(page, btn)
             if not _robust_click(page, btn):
                 continue
             human_delay(1.0, 1.8)
-            after = _dialog_state(page)
+            after = _dialog_state(page, btn)
 
             if _verify_connect_sent(page, profile_url):
                 return {"success": True, "action": "connect",
                         "reason": "Connect-запрос отправлен и подтверждён (Pending)"}
 
-            # Не ушло — печатаем состояние диалога, снятое ДО очистки модалок.
+            # Не ушло — печатаем окружение кнопки, снятое ДО очистки модалок.
             for tag, state in (("до клика", before), ("после клика", after)):
                 if not state:
-                    print(f"   🔍 модалка {tag}: нет")
+                    print(f"   🔍 {tag}: снять не удалось")
+                    continue
+                if state.get("gone"):
+                    print(f"   🔍 {tag}: кнопка исчезла из DOM")
                     continue
                 btns = ", ".join(
                     f"{b['text']}{' [ЗАБЛОКИРОВАНА]' if b['disabled'] else ''}"
                     for b in state["buttons"])
-                print(f"   🔍 модалка {tag}: поля={state['inputs']} | кнопки: {btns}")
+                print(f"   🔍 {tag}: поля={state['inputs']} | "
+                      f"кнопка мертва={state['btnDisabled']} | "
+                      f"поверх неё ничего={state['onTop']} | "
+                      f"позиция={state['btnRect']}")
+                print(f"      соседи: {btns}")
                 print(f"      текст: {state['text'][:200]}")
             return {"success": False,
                     "reason": "Клик прошёл, но LinkedIn не показал Pending — запрос НЕ отправлен"}
