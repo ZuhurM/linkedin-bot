@@ -40,11 +40,15 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
         return 0
 
     print(f"\n🤝 Проверяю принятые приглашения ({len(records)} в очереди)...")
-    attempts = 0
+    delivered = 0        # доставленные письма — из них складывается лимит
+    tried = 0            # все попытки — предохранитель от зацикливания
 
     for rec in records:
-        if attempts >= remaining:
+        if delivered >= remaining:
             print("   ⏹  Лимит на сегодня исчерпан — остальных проверю в следующий раз")
+            break
+        if tried >= remaining * 3:
+            print("   ⏹  Слишком много неудачных попыток подряд — остальных в следующий раз")
             break
         # Очередь строится по логу, а лог может врать (мы его уже теряли).
         # Живой список диалогов — источник поважнее.
@@ -72,7 +76,12 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
                 job_url="" if job_url in ("", "—") else job_url,
             )
             result = send_via_message(page, rec["url"], message)
-            attempts += 1
+            if result["success"]:
+                # Дневной лимит — про ДОСТАВЛЕННЫЕ письма. Неудачная попытка
+                # (таймаут перехода, слетевший фрейм) не должна съедать слот:
+                # так прогон останавливался на 4 отправленных из 5.
+                delivered += 1
+            tried += 1
 
             write_log(
                 {"company": rec.get("company", "—"), "title": rec.get("job_title", "—"),
@@ -86,14 +95,15 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
             else:
                 print(f"      ❌ {result['reason']}")
 
-            if attempts < remaining:
+            if delivered < remaining:
                 delay = random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS)
                 print(f"      ⏳ Пауза {delay//60} мин {delay%60} сек...")
                 time.sleep(delay)
         except Exception as e:
+            tried += 1
             print(f"   ⚠️ {rec['name'][:32]}: {str(e)[:90]}")
 
-    return attempts
+    return delivered
 
 
 def main():
