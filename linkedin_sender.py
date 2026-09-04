@@ -472,8 +472,21 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConvers
                   wait_until="domcontentloaded", timeout=30000)
         human_delay(4, 6)
 
-        box = page.evaluate_handle(_FIND_CONVERSATION_BOX_JS)
-        if not box.as_element():
+        # Ждём отрисовки, а не пробуем один раз: список приходит асинхронно,
+        # и одной попытки хватало не всегда — прогон падал на пустом списке
+        # с 'контейнер не найден', хотя часом раньше собирал 444 диалога.
+        box = None
+        for attempt in range(8):
+            handle = page.evaluate_handle(_FIND_CONVERSATION_BOX_JS)
+            if handle.as_element():
+                box = handle
+                break
+            if attempt == 3:
+                # Иногда мессенджер открывается пустым — перезагружаем.
+                page.reload(wait_until="domcontentloaded", timeout=30000)
+            human_delay(2.5, 3.5)
+
+        if box is None:
             print("   ⚠️ Не нашёл контейнер списка диалогов")
             return KnownConversations(ok=False)
 
