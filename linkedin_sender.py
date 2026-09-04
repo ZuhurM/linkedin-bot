@@ -1382,13 +1382,52 @@ def get_connection_degree(page: Page) -> str:
     try:
         degree = page.evaluate("""
             (function(){
-                // Реальный текст бейджа — "• 2nd" / "• 3rd+" (с буллитом-префиксом),
-                // не голое "2nd" — точное сравнение никогда не совпадало.
-                var candidates = document.querySelectorAll('span');
-                for (var i = 0; i < candidates.length; i++) {
-                    var t = (candidates[i].innerText || candidates[i].textContent || '').trim();
-                    var m = t.match(/^•?\\s*(1st|2nd|3rd\\+?)$/);
-                    if (m) return m[1];
+                // Бейдж ищем ТОЛЬКО рядом с именем владельца профиля.
+                // Раньше брался первый бейдж из всех span документа — а это
+                // почти всегда сосед из панели "Люди, которых тоже смотрели":
+                // у профиля Connie Ng ("· 2nd") возвращалось "3rd+" от Julia
+                // Bong. Из-за этого follow_up_accepted не видел принятых
+                // приглашений: он пишет только при степени 1st.
+                var main = document.querySelector('main');
+                if (!main) return '';
+
+                // Имя владельца — первый заголовок в main. <h1> на странице
+                // профиля нет вообще (проверено), имя лежит в <h2>.
+                var head = main.querySelector('h1, h2');
+                if (!head) return '';
+                var owner = (head.innerText || '').trim();
+                if (!owner) return '';
+
+                // Бейдж — листовой узел "· 2nd" в тесном блоке с именем
+                // владельца. У соседей по сайдбару в этом блоке своё имя,
+                // поэтому чужие бейджи отсеиваются.
+                //
+                // Читаем ТОЛЬКО innerText, без textContent: в шапке лежит
+                // СКРЫТЫЙ узел "· 1st", он не виден и в текст родителя не
+                // входит, но textContent отдавал его как настоящий — и
+                // Connie Ng ("· 2nd") определялась как 1st, то есть как уже
+                // принятый контакт.
+                var nodes = main.querySelectorAll('p, span, div');
+                for (var i = 0; i < nodes.length; i++) {
+                    var el = nodes[i];
+                    if (el.children.length) continue;
+                    var t = (el.innerText || '').trim();
+                    var m = t.match(/^[·•]?\\s*(1st|2nd|3rd)(\\+?)$/);
+                    if (!m) continue;
+                    var p = el.parentElement;
+                    for (var k = 0; k < 3 && p; k++) {
+                        var pt = (p.innerText || '').trim();
+                        if (pt.indexOf(owner) === 0 && pt.length <= owner.length + 40) {
+                            // Степень берём из текста САМОГО блока с именем,
+                            // а не из найденного узла: скрытый "· 1st" лежит
+                            // внутри того же блока, и по узлу мы читали его,
+                            // хотя в тексте блока стоит "· 2nd".
+                            var mm = pt.match(/[·•]\\s*(1st|2nd|3rd)(\\+?)/);
+                            if (!mm) break;
+                            return mm[1] === '3rd' ? '3rd+' : mm[1];
+                        }
+                        p = p.parentElement;
+                    }
                 }
                 return '';
             })()
