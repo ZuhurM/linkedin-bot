@@ -1,6 +1,7 @@
 import re
 import time, random, subprocess, json
 from pathlib import Path
+from urllib.parse import urljoin, unquote
 from playwright.sync_api import Page, Frame, TimeoutError as PlaywrightTimeout
 
 
@@ -1116,13 +1117,43 @@ def _verify_connect_sent(page: Page, profile_url: str = None) -> bool:
     return False
 
 
+def _profile_slug(profile_url: str) -> str:
+    """Идентификатор человека из ссылки на профиль: /in/<slug>/."""
+    m = re.search(r"/in/([^/?#]+)", profile_url or "")
+    return (m.group(1) if m else "").lower()
+
+
+def _invite_url(page: Page, profile_url: str) -> str:
+    """Прямая ссылка приглашения ИМЕННО этого человека.
+
+    Кнопка Connect — это <a href="/preload/custom-invite/?vanityName=...">.
+    Берём адрес, а не жмём кнопку: клик по ней не срабатывает вообще (ни
+    обычный, ни JS, ни настоящей мышью — проверено на четырёх профилях:
+    Playwright рапортует успех, LinkedIn не реагирует, окно не появляется).
+    Отсюда и брались все отказы "клик прошёл, но Pending не появился".
+
+    Сверяем vanityName со слагом профиля: на странице таких кнопок до
+    девяти — своя, дубль из липкой шапки и по одной на каждого из панели
+    "Вы можете быть знакомы". Без сверки приглашение уходило бы соседу.
+    """
+    slug = _profile_slug(profile_url)
+    if not slug:
+        return ""
+    for a in page.query_selector_all('a[href*="custom-invite"]'):
+        href = a.get_attribute("href") or ""
+        m = re.search(r"vanityName=([^&]+)", href)
+        if m and unquote(m.group(1)).lower() == slug:
+            return urljoin("https://www.linkedin.com", href)
+    return ""
+
+
 def send_via_connect(page: Page, message: str = None, profile_url: str = None) -> dict:
     """Отправляет запрос в контакты БЕЗ записки.
 
-    Порядок: сначала прямая кнопка Connect в шапке профиля (она там есть
-    у большинства людей — раньше код её игнорировал и лез сразу в меню
-    '...', из-за чего получал 'Connect не найден' при кнопке на виду),
-    затем — меню '...' для профилей, где Connect спрятан.
+    Порядок: сначала прямая ссылка приглашения владельца профиля (клик по
+    кнопке Connect не срабатывает, см. _invite_url), затем меню '...' как
+    запасной путь. Если своей ссылки у профиля нет — не приглашаем никого:
+    видимые рядом кнопки Connect принадлежат посторонним из сайдбара.
 
     Записку не прикладываем осознанно: сообщение отправляется отдельно,
     после того как человек примет запрос (см. follow_up_accepted).
@@ -1132,44 +1163,24 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
         dismiss_popups(page)
         human_delay(0.5, 1.0)
 
-        connect_btn = None
-
-        # --- Шаг 1: прямая кнопка Connect на профиле ---
-        # Внимание: у LinkedIn это <a>, а не <button> —
-        # <a aria-label="Invite <Имя> to connect">Connect</a>.
-        # Селекторы вида button[aria-label^="Invite"] не находят её никогда.
-        for sel in ('main [aria-label^="Invite"]', '[aria-label^="Invite"]'):
-            try:
-                for cand in page.query_selector_all(sel):
-                    label = (cand.get_attribute("aria-label") or "")
-                    if cand.is_visible() and label.endswith("to connect"):
-                        connect_btn = cand
-                        break
-                if connect_btn:
-                    break
-            except Exception:
-                continue
-
-        if not connect_btn:
-            # запасной вариант: элемент ровно с надписью Connect
-            try:
-                for cand in page.query_selector_all('main button, main a'):
-                    if not cand.is_visible():
-                        continue
-                    if (cand.inner_text() or "").strip() == "Connect":
-                        connect_btn = cand
-                        break
-            except Exception:
-                pass
-
-        if connect_btn:
-            print("   🔗 Кнопка Connect найдена на профиле")
-            if not _robust_click(page, connect_btn):
-                return {"success": False, "reason": "Клик по кнопке Connect не прошёл"}
-            human_delay(1.5, 2.5)
+        # --- Шаг 0: прямой переход по ссылке приглашения ---
+        invite = _invite_url(page, profile_url)
+        if invite:
+            print(f"   🔗 Открываю окно приглашения по прямой ссылке")
+            page.goto(invite, wait_until="domcontentloaded", timeout=20000)
+            human_delay(2, 3)
             return _finish_connect(page, profile_url)
 
+        # Перебор видимых кнопок "Invite ... to connect" убран намеренно.
+        # На странице их до девяти, и у части профилей СВОЕЙ нет ни одной:
+        # на страницах Kristal Kow и Michelle Lau все кнопки принадлежали
+        # людям из панели "Вы можете быть знакомы". Старый код брал первую
+        # попавшуюся, то есть приглашал постороннего, а Pending проверял у
+        # владельца — отсюда и росли отказы "клик прошёл, но Pending не
+        # появился". Владельца опознаём только по vanityName в ссылке.
+
         # --- Шаг 2: Connect спрятан в меню '...' ---
+        connect_btn = None
         more = None
         for sel in [
             'button[aria-label="More actions"]:visible',
