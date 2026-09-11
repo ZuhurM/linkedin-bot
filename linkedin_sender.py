@@ -1160,13 +1160,27 @@ def _invite_url(page: Page, profile_url: str) -> str:
     return ""
 
 
+def _profile_owner_name(page: Page) -> str:
+    """Имя владельца профиля — первый заголовок в main (<h1> на странице нет)."""
+    try:
+        return page.evaluate("""
+            (function(){
+                var main = document.querySelector('main');
+                var head = main ? main.querySelector('h1, h2') : null;
+                return head ? (head.innerText || '').trim() : '';
+            })()
+        """) or ""
+    except Exception:
+        return ""
+
+
 def send_via_connect(page: Page, message: str = None, profile_url: str = None) -> dict:
     """Отправляет запрос в контакты БЕЗ записки.
 
-    Порядок: сначала прямая ссылка приглашения владельца профиля (клик по
-    кнопке Connect не срабатывает, см. _invite_url), затем меню '...' как
-    запасной путь. Если своей ссылки у профиля нет — не приглашаем никого:
-    видимые рядом кнопки Connect принадлежат посторонним из сайдбара.
+    Единственный путь — прямая ссылка приглашения владельца профиля (клик
+    по кнопке Connect не срабатывает, см. _invite_url). Если своей ссылки у
+    профиля нет, не приглашаем никого: все остальные кнопки Connect на
+    странице принадлежат посторонним из сайдбара.
 
     Записку не прикладываем осознанно: сообщение отправляется отдельно,
     после того как человек примет запрос (см. follow_up_accepted).
@@ -1176,75 +1190,25 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
         dismiss_popups(page)
         human_delay(0.5, 1.0)
 
-        # --- Шаг 0: прямой переход по ссылке приглашения ---
+        # Имя владельца снимаем здесь, на профиле: на странице приглашения
+        # его уже нет, а сверять адресата окна перед отправкой не с чем.
+        owner = _profile_owner_name(page)
+
         invite = _invite_url(page, profile_url)
-        if invite:
-            print(f"   🔗 Открываю окно приглашения по прямой ссылке")
-            page.goto(invite, wait_until="domcontentloaded", timeout=20000)
-            human_delay(2, 3)
-            return _finish_connect(page, profile_url)
+        if not invite:
+            # Запасной путь через меню '...' убран. Его селекторы искали по
+            # всей странице — button[aria-label*="More"] и
+            # span:has-text("Connect") — и хватали кнопку Connect соседа из
+            # сайдбара. 11.09 так ушло приглашение Nadia Sultana, когда бот
+            # добавлял Muhsen Ahmed. Перебор кнопок "Invite ... to connect"
+            # убран раньше по той же причине.
+            return {"success": False,
+                    "reason": "У профиля нет своей ссылки приглашения — connect не отправляю"}
 
-        # Перебор видимых кнопок "Invite ... to connect" убран намеренно.
-        # На странице их до девяти, и у части профилей СВОЕЙ нет ни одной:
-        # на страницах Kristal Kow и Michelle Lau все кнопки принадлежали
-        # людям из панели "Вы можете быть знакомы". Старый код брал первую
-        # попавшуюся, то есть приглашал постороннего, а Pending проверял у
-        # владельца — отсюда и росли отказы "клик прошёл, но Pending не
-        # появился". Владельца опознаём только по vanityName в ссылке.
-
-        # --- Шаг 2: Connect спрятан в меню '...' ---
-        connect_btn = None
-        more = None
-        for sel in [
-            'button[aria-label="More actions"]:visible',
-            'button[aria-label*="More actions"]:visible',
-            'button[aria-label="More"]:visible',
-            'button[aria-label*="More"]:visible',
-            'button[id*="profile-overflow-action"]:visible',
-        ]:
-            try:
-                candidates = page.query_selector_all(sel)
-                for c in candidates:
-                    if c.is_visible():
-                        more = c
-                        break
-                if more:
-                    break
-            except Exception:
-                continue
-
-        if not more:
-            return {"success": False, "reason": "Кнопка 'More actions' (...) не найдена"}
-
-        more.scroll_into_view_if_needed()
-        human_delay(0.3, 0.6)
-        if not _robust_click(page, more):
-            return {"success": False, "reason": "Клик по 'More actions' не прошёл (перехвачен другим элементом)"}
-        human_delay(0.8, 1.5)
-
-        for sel in [
-            'div[aria-label="Connect"]',
-            'div[role="button"]:has-text("Connect")',
-            'span:has-text("Connect")',
-        ]:
-            try:
-                candidate = page.wait_for_selector(sel, timeout=2500)
-                if candidate and candidate.is_visible():
-                    connect_btn = candidate
-                    break
-            except PlaywrightTimeout:
-                continue
-
-        if not connect_btn:
-            # Закрываем меню, если Connect не нашли (например, уже в контактах)
-            page.keyboard.press("Escape")
-            return {"success": False, "reason": "Пункт 'Connect' не найден в меню '...' — возможно, уже в контактах"}
-
-        if not _robust_click(page, connect_btn):
-            return {"success": False, "reason": "Клик по пункту 'Connect' не прошёл (перехвачен другим элементом)"}
-        human_delay(1.5, 2.5)
-
-        return _finish_connect(page, profile_url)
+        print(f"   🔗 Открываю окно приглашения по прямой ссылке")
+        page.goto(invite, wait_until="domcontentloaded", timeout=20000)
+        human_delay(2, 3)
+        return _finish_connect(page, profile_url, owner)
 
     except Exception as e:
         return {"success": False, "reason": f"Connect ошибка: {str(e)[:200]}"}
@@ -1323,12 +1287,49 @@ def _dialog_state(page: Page, btn=None):
         return None
 
 
-def _finish_connect(page: Page, profile_url: str = None) -> dict:
+_INVITE_RECIPIENT_RE = re.compile(r"invitation to\s+(.+?)\s+by adding a note",
+                                  re.IGNORECASE)
+
+
+def _invite_recipient(page: Page, btn=None) -> str:
+    """Кому адресовано открытое окно приглашения — по его собственному тексту.
+
+    Окно пишет "Personalize your invitation to <Имя> by adding a note".
+    Сначала текст вокруг кнопки отправки, затем вся страница: эта фраза
+    встречается только в окне приглашения.
+    """
+    texts = []
+    state = _dialog_state(page, btn) if btn is not None else None
+    if state and not state.get("gone"):
+        texts.append(state.get("text") or "")
+    try:
+        texts.append(page.evaluate("document.body ? document.body.innerText : ''") or "")
+    except Exception:
+        pass
+    for t in texts:
+        m = _INVITE_RECIPIENT_RE.search(t)
+        if m:
+            return " ".join(m.group(1).split())
+    return ""
+
+
+def _same_person(a: str, b: str) -> bool:
+    """Одно ли это имя — с поправкой на титулы и сертификаты ("X, CBAP")."""
+    x, y = _norm_name(a), _norm_name(b)
+    if not x or not y:
+        return False
+    return x == y or x in y or y in x
+
+
+def _finish_connect(page: Page, profile_url: str = None, owner_name: str = "") -> dict:
     """Дожимает диалог приглашения: отправляет БЕЗ записки и проверяет факт.
 
     Записку не прикладываем намеренно — полное сообщение уходит отдельно,
     после принятия запроса. Успех подтверждается статусом Pending на
     профиле, а не фактом клика: клик может «пройти», а запрос не уйти.
+
+    Перед кликом сверяем, кому адресовано окно: без этой проверки 11.09
+    ушло приглашение Nadia Sultana, когда бот добавлял Muhsen Ahmed.
     """
     for sel in ('button[aria-label="Send without a note"]',
                 'button:has-text("Send without a note")',
@@ -1349,6 +1350,18 @@ def _finish_connect(page: Page, profile_url: str = None) -> dict:
                 extra = f": {before['text'][:120]}" if before else ""
                 return {"success": False,
                         "reason": f"LinkedIn заблокировал кнопку отправки приглашения{extra}"}
+
+            # Кому адресовано окно — сверяем ДО клика. Чужое имя или имя не
+            # прочиталось — не отправляем: пропустить контакт не страшно,
+            # пригласить постороннего — страшно.
+            recipient = _invite_recipient(page, btn)
+            if not _same_person(recipient, owner_name):
+                page.keyboard.press("Escape")
+                return {"success": False,
+                        "reason": f"Окно приглашения не для адресата (в окне: "
+                                  f"{recipient or 'имя не прочитано'}, ждали: "
+                                  f"{owner_name or 'имя не известно'}) — не отправляю"}
+            print(f"   🔒 окно приглашения для: {recipient}")
 
             print(f"   🔍 кнопка отправки найдена по: {sel}")
             before = _dialog_state(page, btn)
