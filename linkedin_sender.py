@@ -847,6 +847,11 @@ def _chat_belongs_to(frame: Frame, target_url: str, target_name: str,
 
 def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
     """Отправляет сообщение + CV через правильный фрейм."""
+    # Последний рубеж: через эту функцию уходит любое письмо — и дожим, и
+    # обращения по вакансиям. Фильтры в main.py отсеивают раньше, но если
+    # контакт дошёл сюда в обход них, письмо всё равно не уйдёт.
+    if is_blocked(recruiter_url):
+        return {"success": False, "reason": "Контакт в do_not_contact.txt — не пишу"}
     try:
         from config import CV_FILE
     except ImportError:
@@ -1136,6 +1141,32 @@ def _profile_slug(profile_url: str) -> str:
     return (m.group(1) if m else "").lower()
 
 
+DO_NOT_CONTACT_FILE = Path(__file__).with_name("do_not_contact.txt")
+
+
+def blocked_slugs() -> set:
+    """Профили из do_not_contact.txt — им бот не пишет и не шлёт приглашений.
+
+    Файл читается при каждой проверке, так что правка действует сразу, без
+    перезапуска. Строка — ссылка на профиль или слаг; # — комментарий.
+    """
+    slugs = set()
+    try:
+        for line in DO_NOT_CONTACT_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                slugs.add(_profile_slug(line) or line.strip("/").lower())
+    except FileNotFoundError:
+        pass
+    return slugs
+
+
+def is_blocked(profile_url: str) -> bool:
+    """Запрещено ли обращаться к этому человеку."""
+    slug = _profile_slug(profile_url)
+    return bool(slug) and slug in blocked_slugs()
+
+
 def _invite_url(page: Page, profile_url: str) -> str:
     """Прямая ссылка приглашения ИМЕННО этого человека.
 
@@ -1185,6 +1216,9 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
     Записку не прикладываем осознанно: сообщение отправляется отдельно,
     после того как человек примет запрос (см. follow_up_accepted).
     """
+    if is_blocked(profile_url):
+        return {"success": False,
+                "reason": "Контакт в do_not_contact.txt — приглашение не отправляю"}
     try:
         # На всякий случай закрываем возможные модалки/плашки (Premium и т.п.)
         dismiss_popups(page)

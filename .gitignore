@@ -2,6 +2,7 @@
 config.py
 linkedin_cookies.json
 cv*.pdf
+do_not_contact.txt
 
 # Результаты работы
 log.csv

@@ -12,7 +12,8 @@ from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance)
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              already_in_conversations, get_connection_degree,
-                             send_via_message, dismiss_popups, human_delay)
+                             send_via_message, dismiss_popups, human_delay,
+                             is_blocked)
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary)
@@ -31,6 +32,9 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
     # нельзя: уйдёт резюме не под ту роль.
     skipped = [r for r in records if not matches_direction(r.get("job_title", ""))]
     records = [r for r in records if matches_direction(r.get("job_title", ""))]
+    # do_not_contact.txt: даже если такой человек примет приглашение, писать
+    # ему нельзя — оно ушло по ошибке.
+    records = [r for r in records if not is_blocked(r["url"])]
     if skipped:
         print(f"\n⏭  Пропускаю {len(skipped)} контакт(ов) из очереди — вакансия "
               f"не по текущему направлению:")
@@ -229,7 +233,8 @@ def main():
                     print("   ⏭️  HR в компании не найден — пропускаю")
                     continue
                 # Фильтруем уже написанных
-                company_contacts = [c for c in company_contacts if c["url"] not in sent_urls]
+                company_contacts = [c for c in company_contacts
+                                    if c["url"] not in sent_urls and not is_blocked(c["url"])]
                 if not company_contacts:
                     print("   ⏭️  Всем найденным HR уже писали — пропускаю")
                     continue
@@ -297,7 +302,8 @@ def main():
                 continue  # переходим к следующей вакансии
 
             # Фильтруем уже написанных
-            new_recruiters = [r for r in recruiters if r["url"] not in sent_urls]
+            new_recruiters = [r for r in recruiters
+                              if r["url"] not in sent_urls and not is_blocked(r["url"])]
             if not new_recruiters:
                 print(f"   ⏭️  Всем {len(recruiters)} рекрутерам уже писали — пропускаю")
                 continue
