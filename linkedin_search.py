@@ -1,3 +1,4 @@
+import re
 import time, random, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
@@ -523,84 +524,121 @@ def _extract_people_from_search(page) -> list:
                     results.push({name: name, url: url, role: role, raw: raw});
                 }
 
-                if (results.length >= 5) break;
+                // Берём с запасом: после сверки компании по карточке
+                // остаётся примерно треть.
+                if (results.length >= 10) break;
             }
             return results;
         })()
     """)
 
 
+_COMPANY_STOPWORDS = {
+    "the", "a", "an", "and", "group", "inc", "llc", "ltd", "limited", "co",
+    "company", "corp", "corporation", "holding", "holdings", "fze", "fzco",
+    "dmcc", "middle", "east", "uae", "dubai", "international", "global",
+}
+
+
+def _company_key(company: str) -> str:
+    """Опорное слово названия компании для сверки с карточкой человека.
+
+    "LanceSoft Middle East" в карточке обычно выглядит как "LanceSoft Inc",
+    поэтому сверяем по первому значимому слову, а не по полному названию.
+    """
+    for w in re.findall(r"[\w&.-]+", (company or "").lower()):
+        if len(w) >= 3 and w not in _COMPANY_STOPWORDS:
+            return w
+    return (company or "").lower().strip()
+
+
+def _works_at(person: dict, company: str) -> bool:
+    """Упоминает ли карточка человека компанию как ТЕКУЩЕЕ место.
+
+    Параметр company= в поиске людей LinkedIn не фильтрует (проверено на
+    трёх компаниях: компания упоминалась у 5 найденных из 15, остальные —
+    рекрутеры откуда угодно, в том числе из своей сети). Поэтому сверяем
+    сами по тексту карточки. Строки "Past: ..." не считаем — бывший
+    сотрудник реферал не сделает.
+    """
+    key = _company_key(company)
+    if not key:
+        return False
+    for line in (person.get("raw") or "").split("\n"):
+        line = line.strip().lower()
+        if not line or line.startswith("past"):
+            continue
+        if key in line:
+            return True
+    return False
+
+
 def find_company_contacts(page, job: dict) -> list:
     """
-    Ищет на странице компании:
-    1. HR / Recruiter / Talent Acquisition (1 человек)
-    2. Человека на похожей позиции (для реферала, 1 человек)
+    Ищет через поиск людей:
+    1. HR / Recruiter / Talent Acquisition в компании (1 человек)
+    2. Коллегу того же профиля для реферала (1 человек)
 
-    Возвращает список [{name, url, role}] до 2 человек.
+    Компания проверяется по карточке (см. _works_at): раньше «HR компании»
+    мог оказаться рекрутером откуда угодно, и просьба о реферале уходила
+    человеку, который в этой компании не работает.
+
+    Возвращает список [{name, url, role, contact_type}] до 2 человек.
     """
     company = job.get("company", "")
     job_title = job.get("title", "")
     if not company or company == "—":
         return []
 
-    contacts = []
-    seen_urls = set()
+    contacts, seen_urls = [], set()
     from urllib.parse import quote
+    key = _company_key(company)
 
-    # --- Шаг 1: ищем HR через People поиск ---
-    hr_keywords = ["Recruiter", "Talent Acquisition", "HR Manager"]
+    def search(keywords: str) -> list:
+        """Люди по запросу, у которых компания подтверждена карточкой."""
+        # Компанию кладём прямо в запрос: так среди выдачи её сотрудников
+        # больше (7 из 15 против 5 из 15 с company=), а отсев — по карточке.
+        url = (f"https://www.linkedin.com/search/results/people/"
+               f"?keywords={quote(keywords)}")
+        page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        human_delay(2.5, 3.5)
+        if "login" in page.url or "checkpoint" in page.url:
+            return []
+        page.evaluate("window.scrollBy(0, 600)")
+        human_delay(1.5, 2.0)
+        people = _extract_people_from_search(page) or []
+        confirmed = [p for p in people if _works_at(p, company)]
+        print(f"   🔍 [{keywords}] найдено: {len(people)}, в компании: {len(confirmed)}")
+        return confirmed
 
-    for keyword in hr_keywords:
+    def add(p: dict, role_default: str, contact_type: str) -> bool:
+        if p["url"] in seen_urls:
+            return False
+        seen_urls.add(p["url"])
+        name = clean_full_name(p["name"]) or p["name"]
+        contacts.append({"name": name, "url": p["url"],
+                         "role": p.get("role") or role_default,
+                         "contact_type": contact_type})
+        who = "HR найден" if contact_type == "hr" else "Реферал найден"
+        print(f"   👤 {who}: {name} ({p.get('role', '')})")
+        return True
+
+    # --- Шаг 1: HR в компании ---
+    for keyword in ["Recruiter", "Talent Acquisition", "HR Manager"]:
         if len(contacts) >= 1:
             break
         try:
-            search_url = (
-                f"https://www.linkedin.com/search/results/people/"
-                f"?keywords={quote(keyword)}&company={quote(company)}"
-            )
-            page.goto(search_url, wait_until="domcontentloaded", timeout=15000)
-            human_delay(2.5, 3.5)
-
-            if "login" in page.url or "checkpoint" in page.url:
-                break
-
-            page.evaluate("window.scrollBy(0, 600)")
-            human_delay(1.5, 2.0)
-
-            people = _extract_people_from_search(page)
-            print(f"   🔍 [{keyword}] найдено: {len(people)} людей")
-
-            for p in people:
-                if p["url"] not in seen_urls and len(contacts) < 1:
-                    seen_urls.add(p["url"])
-                    name = clean_full_name(p["name"]) or p["name"]
-                    contacts.append({
-                        "name": name,
-                        "url": p["url"],
-                        "role": p.get("role", keyword),
-                        "contact_type": "hr"
-                    })
-                    print(f"   👤 HR найден: {name} ({p.get('role','')})")
-
+            for p in search(f"{keyword} {key}"):
+                if add(p, keyword, "hr"):
+                    break
         except Exception as e:
             print(f"   ⚠️ Поиск HR ошибка: {e}")
-            continue
 
-    # --- Шаг 2: ищем человека на похожей позиции (реферал) ---
+    # --- Шаг 2: коллега того же профиля (реферал) ---
     if len(contacts) < 2 and job_title:
         try:
             title_words = " ".join(job_title.split()[:3])
-            search_url = (
-                f"https://www.linkedin.com/search/results/people/"
-                f"?keywords={quote(title_words)}&company={quote(company)}"
-            )
-            page.goto(search_url, wait_until="domcontentloaded", timeout=15000)
-            human_delay(2.5, 3.5)
-            page.evaluate("window.scrollBy(0, 600)")
-            human_delay(1.5, 2.0)
-
-            people = _extract_people_from_search(page)
-            print(f"   🔍 [реферал] найдено: {len(people)} людей")
+            people = search(f"{title_words} {key}")
 
             # Реферал просим у КОЛЛЕГИ-РОВНИ той же специальности: письмо
             # "передайте мой профиль" от незнакомца руководителю почти всегда
@@ -618,19 +656,9 @@ def find_company_contacts(page, job: dict) -> list:
                 print(f"   ⏭️  Отсеяно руководителей: {skipped}")
             if not peers and fallback:
                 print(f"   ℹ️  Коллег того же профиля нет — беру ближайшего не-руководителя")
-
             for p in (peers or fallback):
-                if p["url"] not in seen_urls and len(contacts) < 2:
-                    seen_urls.add(p["url"])
-                    name = clean_full_name(p["name"]) or p["name"]
-                    contacts.append({
-                        "name": name,
-                        "url": p["url"],
-                        "role": p.get("role", job_title),
-                        "contact_type": "referral"
-                    })
-                    print(f"   👤 Реферал найден: {name} ({p.get('role','')})")
-
+                if add(p, job_title, "referral"):
+                    break
         except Exception as e:
             print(f"   ⚠️ Поиск реферала ошибка: {e}")
 
