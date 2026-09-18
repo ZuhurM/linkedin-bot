@@ -5,15 +5,15 @@ from config import (
     ANTHROPIC_API_KEY, MY_NAME, MY_ROLE, MY_PITCH, MY_LINKEDIN_URL,
 )
 
-client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+# Таймаут обязателен: у SDK по умолчанию 10 минут на запрос, и при зависании
+# API бот молча стоял бы всё это время. Две повторные попытки — на сетевые
+# сбои; дальше сработает шаблон.
+client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=60.0, max_retries=2)
 
 # Для текстов берём модель посильнее, чем для ранжирования: объём крошечный
 # (единицы сообщений в день), а качество формулировок влияет на отклик.
 MESSAGE_MODEL = "claude-sonnet-5"
 RANKING_MODEL = "claude-haiku-4-5-20251001"
-
-# LinkedIn режет записку к connect-запросу: 200 символов без Premium.
-CONNECT_NOTE_LIMIT = 200
 
 # ---------------------------------------------------------------- шаблоны
 # Используются как запасной вариант, если Claude недоступен.
@@ -93,20 +93,6 @@ def first_name_of(full_name: str) -> str:
     name = words[0].strip(",.:;")
     # имя часто продублировано ("Charlotte Brown Charlotte Brown")
     return name if len(name) > 1 else "there"
-
-
-def _shorten(text: str, limit: int) -> str:
-    """Обрезает по границе предложения/слова, не посреди слова."""
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    for sep in (". ", "! ", "? "):
-        pos = cut.rfind(sep)
-        if pos > limit * 0.5:
-            return cut[:pos + 1].strip()
-    pos = cut.rfind(" ")
-    return (cut[:pos] if pos > 0 else cut).strip()
 
 
 def _clean_output(text: str) -> str:
@@ -373,15 +359,23 @@ def score_job_relevance(jobs: list) -> list:
         }
         for char, replacement in replacements.items():
             text = text.replace(char, replacement)
-        # Убираем все не-ASCII символы кроме базовой латиницы
-        return text.encode('ascii', errors='ignore').decode('ascii').strip() or '?'
+        # Не-ASCII раньше вырезалось целиком «чтобы не ломать кодировку» —
+        # SDK шлёт UTF-8, а из "Zürich" получалось "Zrich". Только пробелы.
+        return " ".join(text.split()) or '?'
 
     jobs_text = "\n".join([
         f"{i+1}. {clean_text(j.get('title','?'))} - {clean_text(j.get('company','?'))} ({clean_text(j.get('location','?'))})"
         for i, j in enumerate(jobs)
     ])
 
-    prompt = f"""Rate these job postings by relevance for a Business Analyst candidate with 5+ years in IT, fintech and e-commerce (process analysis, requirements, SQL/BI dashboards, A/B testing). Adjacent product/analytics roles are acceptable but rank pure Business/Systems/Data Analyst roles higher.
+    # Критерии — из профиля кандидата, а не из захардкоженной строки: при
+    # смене направления ранжирование иначе отстаёт молча.
+    prompt = f"""Rate these job postings by relevance for a candidate targeting the role of {MY_ROLE}.
+
+CANDIDATE BACKGROUND (summary):
+{MY_PITCH.strip()[:1200]}
+
+Adjacent roles are acceptable, but rank postings whose title matches the target role higher.
 
 Jobs:
 {jobs_text}
@@ -390,15 +384,19 @@ Return ONLY a JSON array of indices (1-based) sorted from most to least relevant
 No explanation, just the array."""
 
     try:
-        # Гарантируем что весь prompt ASCII-safe
-        safe_prompt = prompt.encode('ascii', errors='replace').decode('ascii')
         message = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=100,
-            messages=[{"role": "user", "content": safe_prompt}]
+            model=RANKING_MODEL,
+            max_tokens=200,
+            messages=[{"role": "user", "content": prompt}]
         )
-        import json, re
-        text = message.content[0].text.strip()
+        import json
+        # content[0] может быть блоком размышления — берём первый с текстом.
+        text = ""
+        for block in message.content:
+            t = getattr(block, "text", None)
+            if t and t.strip():
+                text = t.strip()
+                break
         match = re.search(r'\[[\d,\s]+\]', text)
         if match:
             indices = json.loads(match.group())

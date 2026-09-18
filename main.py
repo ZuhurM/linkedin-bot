@@ -78,11 +78,14 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
 
             print(f"   ✅ {rec['name'][:32]} принял запрос — отправляю сообщение")
             job_url = rec.get("job_url", "")
+            # Рекрутеру вакансии — про роль и разговор; HR и коллеге — про
+            # реферал. Старые строки лога без contact_type считаем рефералом.
             message = generate_followup_message(
                 contact_name=rec["name"],
                 company=rec.get("company", ""),
                 job_title=rec.get("job_title", ""),
                 job_url="" if job_url in ("", "—") else job_url,
+                contact_type=rec.get("contact_type") or "referral",
             )
             result = send_via_message(page, rec["url"], message)
             if result["success"]:
@@ -340,7 +343,8 @@ def main():
             else:
                 print(f"   ❌ {result['reason']}")
 
-            write_log(dict(job, recruiter_name=person["name"], recruiter_url=person["url"]),
+            write_log(dict(job, recruiter_name=person["name"], recruiter_url=person["url"],
+                           contact_type=kind),
                       message, result["success"], result["reason"], result.get("action", ""))
 
             if budget_left():

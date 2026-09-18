@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 from config import LOG_FILE
@@ -21,16 +22,43 @@ FINAL_FAILURE_MARKERS = (
     "заблокировал кнопку",     # LinkedIn просит email адресата
 )
 
+# Новые колонки — только в конец: старые строки дополняются пустыми
+# значениями при init_log, порядок существующих не меняется.
 HEADERS = ["date", "time", "company", "job_title", "job_url", "location", "recruiter",
-           "recruiter_url", "action", "message_delivered", "message", "status", "reason"]
+           "recruiter_url", "action", "message_delivered", "message", "status", "reason",
+           "contact_type"]
 
 
 def init_log():
-    """Создаёт лог-файл если не существует."""
+    """Создаёт лог-файл, а существующему дописывает недостающие колонки.
+
+    Без этого новая колонка (contact_type) писалась бы в строки, у которых
+    в заголовке её нет, и при чтении терялась. Перед перезаписью — копия
+    log.csv.bak.
+    """
     if not os.path.exists(LOG_FILE):
         with open(LOG_FILE, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(HEADERS)
+            csv.writer(f).writerow(HEADERS)
+        return
+    with open(LOG_FILE, "r", newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        header = next(reader, None)
+        rows = list(reader)
+    if header is None:
+        with open(LOG_FILE, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(HEADERS)
+        return
+    missing = [h for h in HEADERS if h not in header]
+    if not missing:
+        return
+    shutil.copy(LOG_FILE, LOG_FILE + ".bak")
+    new_header = header + missing
+    with open(LOG_FILE, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(new_header)
+        for r in rows:
+            writer.writerow(r + [""] * (len(new_header) - len(r)))
+    print(f"   📒 В лог добавлены колонки: {', '.join(missing)} (копия: {LOG_FILE}.bak)")
 
 
 def write_log(job: dict, message: str, status: bool, reason: str = "", action: str = ""):
@@ -66,6 +94,7 @@ def write_log(job: dict, message: str, status: bool, reason: str = "", action: s
         message,
         human_status,
         reason,
+        job.get("contact_type", "") or "",
     ]
     with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -179,6 +208,9 @@ def get_pending_connect_records() -> list:
                 "job_title": row.get("job_title", ""),
                 "job_url": row.get("job_url", "") or (prev or {}).get("job_url", ""),
                 "message": message or (prev or {}).get("message", ""),
+                # кто это — рекрутер вакансии, HR или коллега: от этого
+                # зависит текст дожима после принятия приглашения
+                "contact_type": (row.get("contact_type") or (prev or {}).get("contact_type") or ""),
             }
     return list(best.values())
 

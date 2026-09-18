@@ -611,26 +611,47 @@ def _slug_of(url: str) -> str:
     return (m.group(1) if m else "").lower()
 
 
-def _premium_paywall(page: Page) -> bool:
+_HAS_EDITOR_JS = "!!document.querySelector('[contenteditable=\"true\"], textarea')"
+
+_PAYWALL_TEXT_JS = """
+    (function(){
+        // Только основной контент: в шапке у аккаунта висит "Retry Premium
+        // free trial", и поиск по всей странице ловил его как заглушку.
+        var scope = document.querySelector('main') || document.body;
+        var t = (scope.innerText || '');
+        return /message [^\\n]{0,80}with Premium|Premium[^\\n]{0,60}to message|Unlock [^\\n]{0,60}Premium|InMail credit/i.test(t);
+    })()
+"""
+
+
+def _premium_paywall(page: Page, wait_s: float = 6.0) -> bool:
     """LinkedIn показал заглушку «напиши через Premium» вместо поля ввода.
 
     Главная причина, по которой письма не уходят: писать не-контактам без
     Premium нельзя. Раньше это выглядело как «Фрейм чата не найден» и бот
     тратил попытки на ожидание и повторы — хотя ждать нечего, поля ввода на
     странице нет вовсе. Распознаём явно и сразу уходим на connect.
+
+    Поле ввода появляется не сразу, поэтому сначала ждём его до wait_s:
+    решение «Premium» на ещё не отрисованной странице лишало письма того,
+    кому писать можно.
     """
-    try:
-        return bool(page.evaluate("""
-            (function(){
-                var t = (document.body ? document.body.innerText : '') || '';
-                var hasEditor = !!document.querySelector(
-                    '[contenteditable="true"], textarea');
-                if (hasEditor) return false;
-                return /message .* with Premium|with Premium|Try Premium|InMail/i.test(t);
-            })()
-        """))
-    except Exception:
-        return False
+    deadline = time.time() + wait_s
+    while True:
+        try:
+            for frame in page.frames:
+                try:
+                    if frame.evaluate(_HAS_EDITOR_JS):
+                        return False
+                except Exception:
+                    continue
+            if page.evaluate(_PAYWALL_TEXT_JS):
+                return True
+        except Exception:
+            return False
+        if time.time() > deadline:
+            return False
+        time.sleep(0.8)
 
 
 def _own_message_link(page: Page) -> tuple:
