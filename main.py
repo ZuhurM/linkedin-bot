@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import fcntl
+import os
 import time, random
 from datetime import datetime
 from pathlib import Path
@@ -7,7 +9,9 @@ from playwright.sync_api import sync_playwright
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
                     MAX_CONNECTS_PER_WEEK, matches_direction)
-from linkedin_search import get_browser_context, login, load_cookies, is_logged_in, collect_all_jobs, get_recruiters_from_job, find_company_contacts
+from linkedin_search import (get_browser_context, login, load_cookies, save_cookies,
+                             is_logged_in, collect_all_jobs, get_recruiters_from_job,
+                             find_company_contacts)
 from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance)
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
@@ -111,11 +115,51 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
     return delivered
 
 
+LOCK_FILE = "bot.lock"
+_lock_handle = None   # держим открытым всё время работы — иначе замок снимется
+
+
+def acquire_lock():
+    """Не даёт запустить второй экземпляр: два бота = двойные письма.
+
+    flock снимается системой при любом завершении процесса, включая
+    kill -9, так что зависших замков не бывает.
+    """
+    global _lock_handle
+    fh = open(LOCK_FILE, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return False
+    fh.write(str(os.getpid()))
+    fh.flush()
+    _lock_handle = fh
+    return True
+
+
+def _close(browser, context):
+    """Закрыть браузер, сохранив свежие cookies.
+
+    Раньше cookies писались только при ручном входе и лежали неделями;
+    LinkedIn их обновляет, и когда старые протухали, фоновый запуск падал.
+    """
+    try:
+        save_cookies(context)
+    except Exception as e:
+        print(f"   ⚠️ Cookies не сохранились: {str(e)[:80]}")
+    browser.close()
+
+
 def main():
     print("=" * 55)
     print("  🤖 LinkedIn Outreach Bot")
     print(f"  {datetime.now().strftime('%d.%m.%Y %H:%M')}")
     print("=" * 55)
+
+    if not acquire_lock():
+        print("✋ Бот уже запущен (bot.lock занят) — второй экземпляр не стартую.")
+        return
 
     hour = datetime.now().hour
     if not (WORK_HOURS_START <= hour < WORK_HOURS_END):
@@ -180,7 +224,7 @@ def main():
         if not known_convos.ok:
             print("\n🛑 Список переписок не собран — прогон остановлен.")
             print("   Отправлять письма вслепую нельзя: рискуем написать повторно.")
-            browser.close()
+            _close(browser, context)
             return
 
         # Сначала дожимаем тех, кто уже принял запрос: у них шанс на ответ
@@ -189,7 +233,7 @@ def main():
         messages_left -= used
         if messages_left <= 0:
             print("\n✅ Дневной лимит сообщений израсходован на дожим принявших.")
-            browser.close()
+            _close(browser, context)
             print("\n" + "=" * 55)
             print_summary()
             print("=" * 55)
@@ -201,7 +245,7 @@ def main():
         all_jobs = collect_all_jobs(page, max_per_query=40)
         if not all_jobs:
             print("❌ Вакансии не найдены.")
-            browser.close()
+            _close(browser, context)
             return
 
         # Сначала отсев, потом ранжирование: незачем ранжировать чужие
@@ -224,7 +268,7 @@ def main():
             print(f"⏭  Пропускаю вакансии ({why}): {n}")
         if not fresh_jobs:
             print("✋ Новых вакансий по направлению нет — все уже отработаны.")
-            browser.close()
+            _close(browser, context)
             print("\n" + "=" * 55)
             print_summary()
             print("=" * 55)
@@ -346,7 +390,7 @@ def main():
             status = "done" if not remaining else ("open" if cut_by_budget else "retry")
             mark_job(job["url"], status, job["title"], job["company"])
 
-        browser.close()
+        _close(browser, context)
 
     print("\n" + "=" * 55)
     print_summary()

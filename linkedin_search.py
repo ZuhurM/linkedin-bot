@@ -37,6 +37,22 @@ def login(page, context):
         human_delay(4, 6)
     except Exception:
         pass
+
+    # Пароль прошёл без капчи — человек не нужен, едем дальше.
+    if is_logged_in(page):
+        save_cookies(context)
+        return
+
+    # Нужна капча или верификация. Без терминала (запуск в фоне) спросить
+    # некого: раньше input() падал с EOFError посреди прогона. Говорим,
+    # что делать, и выходим.
+    import sys
+    if not sys.stdin.isatty():
+        print("\n🛑 LinkedIn требует капчу/верификацию, а терминала нет.")
+        print("   Запусти один раз вручную: python -u main.py — пройди проверку, "
+              "cookies сохранятся, дальше фон снова заработает.")
+        raise SystemExit(2)
+
     print("\n" + "="*55)
     print("👆 ДЕЙСТВИЕ ТРЕБУЕТСЯ:")
     print("   1. Посмотри на открытый браузер Chrome")
@@ -637,7 +653,9 @@ def find_company_contacts(page, job: dict) -> list:
     # --- Шаг 2: коллега того же профиля (реферал) ---
     if len(contacts) < 2 and job_title:
         try:
-            title_words = " ".join(job_title.split()[:3])
+            # Только слова: "Business Analyst - instashop" давал запрос с
+            # дефисом, и поиск возвращал ноль.
+            title_words = " ".join(re.findall(r"[A-Za-z]+", job_title)[:3])
             people = search(f"{title_words} {key}")
 
             # Реферал просим у КОЛЛЕГИ-РОВНИ той же специальности: письмо

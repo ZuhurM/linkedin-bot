@@ -82,23 +82,19 @@ def main():
                 out(f"начало: {' '.join(desc.split())[:180]}...")
 
             if recruiters:
-                out(f"\nрекрутеры на странице вакансии: {len(recruiters)}")
+                out(f"\nлюди из блока hiring team: {len(recruiters)}")
                 for r in recruiters[:2]:
                     mark = "  [уже в очереди]" if r["url"] in already else ""
                     out(f"\n▸ {first_name_of(r['name'])} — {r.get('role','')}{mark}")
                     out(f"  {r['url']}")
 
-                    show_block("ПРЯМОЕ СООБЩЕНИЕ (если он 1st-degree, + резюме)",
+                    # Записки к connect больше нет: письмо одно, уходит сразу
+                    # или после принятия приглашения.
+                    show_block("ПИСЬМО РЕКРУТЕРУ (+ резюме)",
                                generate_message(
                                    job_title=job["title"], company=job["company"],
-                                   recruiter_name=r["name"], message_type="message",
-                                   job_description=desc, contact_role=r.get("role", "")))
-
-                    note = generate_message(
-                        job_title=job["title"], company=job["company"],
-                        recruiter_name=r["name"], message_type="connect",
-                        job_description=desc, contact_role=r.get("role", ""))
-                    show_block(f"ЗАПИСКА К CONNECT ({len(note)}/200 симв.)", note)
+                                   recruiter_name=r["name"], job_description=desc,
+                                   contact_role=r.get("role", ""), job_url=job["url"]))
             else:
                 contacts = find_company_contacts(page, job)
                 if not contacts:
