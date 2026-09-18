@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import fcntl
 import os
+import sys
 import time, random
 from datetime import datetime
 from pathlib import Path
@@ -24,8 +25,11 @@ from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     load_jobs_state, mark_job, skip_job_reason)
 
 
-def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> int:
-    """Пишет тем, кто ПРИНЯЛ наш запрос в контакты. Возвращает число попыток.
+def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tuple:
+    """Пишет тем, кто ПРИНЯЛ наш запрос в контакты.
+
+    Возвращает (доставлено писем, всего попыток): первое идёт в дневной
+    лимит писем, второе — в потолок обращений за прогон.
 
     Раньше такие люди навсегда оседали в очереди: connect ушёл, а сообщение
     так и не отправлялось. Принятие определяем по бейджу '1st' — полагаться
@@ -46,7 +50,7 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
         for r in skipped:
             print(f"     • {r['name'][:26]:28} — {r.get('job_title','')[:44]}")
     if not records:
-        return 0
+        return 0, 0
 
     print(f"\n🤝 Проверяю принятые приглашения ({len(records)} в очереди)...")
     delivered = 0        # доставленные письма — из них складывается лимит
@@ -115,7 +119,7 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> in
             tried += 1
             print(f"   ⚠️ {rec['name'][:32]}: {str(e)[:90]}")
 
-    return delivered
+    return delivered, tried
 
 
 LOCK_FILE = "bot.lock"
@@ -141,6 +145,34 @@ def acquire_lock():
     return True
 
 
+class _Tee:
+    """Дублирует вывод прогона в файл runs/<дата_время>.log.
+
+    Без этого вывод жил только в терминале: один раз прогон пришлось
+    разбирать вслепую, потому что его вывод потерялся при остановке.
+    """
+
+    def __init__(self, path: str):
+        self.file = open(path, "a", encoding="utf-8")
+        self.stdout = sys.stdout
+
+    def write(self, s: str):
+        self.stdout.write(s)
+        self.file.write(s)
+        self.file.flush()
+
+    def flush(self):
+        self.stdout.flush()
+        self.file.flush()
+
+
+def _start_run_log() -> str:
+    os.makedirs("runs", exist_ok=True)
+    path = f"runs/{datetime.now():%Y-%m-%d_%H-%M}.log"
+    sys.stdout = _Tee(path)
+    return path
+
+
 def _close(browser, context):
     """Закрыть браузер, сохранив свежие cookies.
 
@@ -163,6 +195,7 @@ def main():
     if not acquire_lock():
         print("✋ Бот уже запущен (bot.lock занят) — второй экземпляр не стартую.")
         return
+    print(f"📝 Вывод прогона пишется в {_start_run_log()}")
 
     hour = datetime.now().hour
     if not (WORK_HOURS_START <= hour < WORK_HOURS_END):
@@ -232,7 +265,7 @@ def main():
 
         # Сначала дожимаем тех, кто уже принял запрос: у них шанс на ответ
         # выше, чем у нового холодного контакта.
-        used = follow_up_accepted(page, messages_left, sent_urls, known_convos)
+        used, follow_up_tries = follow_up_accepted(page, messages_left, sent_urls, known_convos)
         messages_left -= used
         if messages_left <= 0:
             print("\n✅ Дневной лимит сообщений израсходован на дожим принявших.")
@@ -281,8 +314,9 @@ def main():
         ranked_jobs = score_job_relevance(fresh_jobs)
         print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
 
-        messages_sent = 0   # доставленные сообщения — против дневного лимита
-        actions = 0         # любые обращения — против предохранителя прогона
+        messages_sent = 0               # доставленные сообщения — против дневного лимита
+        actions = follow_up_tries       # любые обращения — против предохранителя прогона;
+                                        # дожим тоже обращения, раньше он не считался
 
         def budget_left():
             return messages_sent < messages_left and actions < MAX_ACTIONS_PER_RUN

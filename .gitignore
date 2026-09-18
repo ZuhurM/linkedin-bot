@@ -6,8 +6,10 @@ do_not_contact.txt
 
 # Результаты работы
 log.csv
+log.csv.bak
 jobs_state.json
 bot.lock
+runs/
 dry_run_output.txt
 
 # Окружение

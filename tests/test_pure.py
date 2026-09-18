@@ -1,0 +1,234 @@
+"""Тесты чистой логики — без браузера и без сети.
+
+Запуск:  python -m unittest discover -s tests -v
+
+Покрыто то, на чём бот уже ошибался: сверка имён и адресатов, компания по
+карточке, стоп-лист, чистка имён, фильтр направления, миграция лога,
+очередь на дожим, память вакансий.
+"""
+import csv
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import logger                                   # noqa: E402
+import linkedin_sender as ls                    # noqa: E402
+import linkedin_search as lsr                   # noqa: E402
+from message_gen import clean_full_name, first_name_of   # noqa: E402
+from config import matches_direction, is_peer_level, matches_peer_profile   # noqa: E402
+
+
+class _FrameStub:
+    """Подменяет фрейм чата: отдаёт заранее заданный текст шапки."""
+
+    def __init__(self, text, links=()):
+        self._d = {"links": list(links), "text": text}
+
+    def evaluate(self, *_):
+        return self._d
+
+
+class NameMatching(unittest.TestCase):
+    def test_norm_name(self):
+        self.assertEqual(ls._norm_name("  Muhammad Ammar Yasir - PMP, CSM "),
+                         "muhammad ammar yasir - pmp csm")
+        self.assertEqual(ls._norm_name(""), "")
+
+    def test_same_person(self):
+        self.assertTrue(ls._same_person("Connie Ng", "Connie Ng"))
+        self.assertTrue(ls._same_person("Muhsen Ahmed", "Muhsen Ahmed, CBAP"))
+        self.assertFalse(ls._same_person("Nadia Sultana", "Muhsen Ahmed"))
+        self.assertFalse(ls._same_person("", "Muhsen Ahmed"))
+        self.assertFalse(ls._same_person("Nadia Sultana", ""))
+
+    def test_invite_recipient_regex(self):
+        text = ("Add a note to your invitation?\n\nPersonalize your invitation to "
+                "Nadia Sultana by adding a note. LinkedIn members are more likely...")
+        self.assertEqual(ls._INVITE_RECIPIENT_RE.search(text).group(1), "Nadia Sultana")
+
+    def test_chat_header_needs_first_and_last_name(self):
+        def belongs(target, header):
+            return ls._chat_belongs_to(_FrameStub(header),
+                                       "https://www.linkedin.com/in/x-y/", target)[0]
+        self.assertFalse(belongs("Ali Karim", "chat with Ali Mohammed · 2nd"))
+        self.assertTrue(belongs("Ali Karim", "Ali Karim · Talent Partner"))
+        self.assertFalse(belongs("Ana", "Svetlana Baburina · HR"))
+        self.assertTrue(belongs("Prasangika", "Prasangika · Recruiter"))
+        # подстрока внутри слова не считается: 'hammad' в 'muhammad'
+        self.assertFalse(belongs("Muhammad Hammad", "Muhammad Ali · Analyst"))
+        self.assertTrue(belongs("Muhammad Hammad", "Muhammad Hammad · Analyst"))
+
+    def test_chat_confirmed_by_urn_in_url(self):
+        class PageStub:
+            url = "https://www.linkedin.com/messaging/compose/?recipient=ACoAAabc"
+        ok, why = ls._chat_belongs_to(_FrameStub("x"), "https://www.linkedin.com/in/x/",
+                                      "X", page=PageStub(), target_urns={"ACoAAabc"})
+        self.assertTrue(ok)
+        ok, why = ls._chat_belongs_to(_FrameStub("x"), "https://www.linkedin.com/in/x/",
+                                      "X", page=PageStub(), target_urns={"ACoAAother"})
+        self.assertFalse(ok)
+
+
+class KnownConversationsTest(unittest.TestCase):
+    def test_unknown_list_means_already_contacted(self):
+        bad = ls.KnownConversations(ok=False)
+        self.assertTrue(ls.already_in_conversations("Anyone", bad))
+
+    def test_lookup(self):
+        good = ls.KnownConversations(names={"swadhi shree", "razeena siddiq"}, ok=True)
+        self.assertTrue(ls.already_in_conversations("Swadhi Shree", good))
+        self.assertTrue(ls.already_in_conversations("Swadhi Shree, CBAP", good))
+        self.assertFalse(ls.already_in_conversations("John Doe", good))
+        self.assertTrue(ls.already_in_conversations("", good))
+
+
+class Blocklist(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
+        self.tmp.write("# комментарий\nhttps://www.linkedin.com/in/nadia-sultana-87139878/\n"
+                       "atisha-gupta-769954a7   # слаг без ссылки\n")
+        self.tmp.close()
+        self._orig = ls.DO_NOT_CONTACT_FILE
+        ls.DO_NOT_CONTACT_FILE = Path(self.tmp.name)
+
+    def tearDown(self):
+        ls.DO_NOT_CONTACT_FILE = self._orig
+        os.unlink(self.tmp.name)
+
+    def test_slug(self):
+        self.assertEqual(ls._profile_slug("https://www.linkedin.com/in/Connie-Ng-7b43a4131/?trk=x"),
+                         "connie-ng-7b43a4131")
+        self.assertEqual(ls._profile_slug("мусор"), "")
+
+    def test_blocked(self):
+        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/nadia-sultana-87139878"))
+        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/Nadia-Sultana-87139878/?trk=abc"))
+        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/atisha-gupta-769954a7/"))
+        self.assertFalse(ls.is_blocked("https://www.linkedin.com/in/connie-ng-7b43a4131/"))
+        self.assertFalse(ls.is_blocked(""))
+
+    def test_send_functions_refuse_before_touching_page(self):
+        url = "https://www.linkedin.com/in/nadia-sultana-87139878/"
+        self.assertFalse(ls.send_via_message(None, url, "text")["success"])
+        self.assertFalse(ls.send_via_connect(None, profile_url=url)["success"])
+
+
+class CompanyCheck(unittest.TestCase):
+    def test_key(self):
+        self.assertEqual(lsr._company_key("LanceSoft Middle East"), "lancesoft")
+        self.assertEqual(lsr._company_key("The Emirates Group"), "emirates")
+        self.assertEqual(lsr._company_key("IHG Hotels & Resorts"), "ihg")
+        self.assertEqual(lsr._company_key(""), "")
+
+    def test_works_at(self):
+        self.assertTrue(lsr._works_at({"raw": "K\nTalent Partner at talabat\nDubai"}, "talabat"))
+        self.assertFalse(lsr._works_at({"raw": "A\nRecruiter at Yandex"}, "talabat"))
+        self.assertFalse(lsr._works_at({"raw": "A\nHR\nPast: Recruiter at talabat"}, "talabat"))
+        self.assertTrue(lsr._works_at({"raw": "N\nSenior Recruiter, LanceSoft Inc"}, "LanceSoft Middle East"))
+        self.assertFalse(lsr._works_at({"raw": ""}, "talabat"))
+
+
+class Names(unittest.TestCase):
+    def test_clean_full_name(self):
+        self.assertEqual(clean_full_name("Charlotte Brown Charlotte Brown  2ndTalent Acquisition"), "Charlotte Brown")
+        self.assertEqual(clean_full_name("Bogdan K. is open to workBogdan K."), "Bogdan K.")
+        self.assertEqual(clean_full_name("Marc Kaufman is open to workMarc Kaufman"), "Marc Kaufman")
+        self.assertEqual(clean_full_name("Marc KaufmanMarc Kaufman"), "Marc Kaufman")
+        self.assertEqual(clean_full_name("Ali Karim hiring"), "Ali Karim")
+        self.assertEqual(clean_full_name("Shijina ."), "Shijina .")
+        self.assertEqual(clean_full_name(""), "")
+
+    def test_first_name(self):
+        self.assertEqual(first_name_of("Charlotte Brown Charlotte Brown - 2nd"), "Charlotte")
+        self.assertEqual(first_name_of(""), "there")
+
+
+class Direction(unittest.TestCase):
+    def test_matches_direction(self):
+        self.assertTrue(matches_direction("Senior Business Analyst"))
+        self.assertTrue(matches_direction("Senior BA Orchestrade"))
+        self.assertFalse(matches_direction("Product Manager (analytics)"))
+        self.assertFalse(matches_direction("Data Engineer"))
+
+    def test_peers(self):
+        self.assertFalse(is_peer_level("Head of Engineering at X"))
+        self.assertTrue(is_peer_level("Business Analyst at X"))
+        self.assertTrue(matches_peer_profile("Senior BA | fintech"))
+
+
+class LogAndState(unittest.TestCase):
+    OLD_HEADER = ["date", "time", "company", "job_title", "job_url", "location", "recruiter",
+                  "recruiter_url", "action", "message_delivered", "message", "status", "reason"]
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self._log, self._state = logger.LOG_FILE, logger.JOBS_STATE_FILE
+        logger.LOG_FILE = os.path.join(self.dir, "log.csv")
+        logger.JOBS_STATE_FILE = os.path.join(self.dir, "jobs_state.json")
+
+    def tearDown(self):
+        logger.LOG_FILE, logger.JOBS_STATE_FILE = self._log, self._state
+        shutil.rmtree(self.dir)
+
+    def _write_old_log(self, rows):
+        with open(logger.LOG_FILE, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(self.OLD_HEADER)
+            w.writerows(rows)
+
+    def test_migration_adds_column_and_keeps_rows(self):
+        row = ["2026-09-01", "10:00:00", "Acme", "BA", "https://x/jobs/view/1/", "Dubai",
+               "A B", "https://www.linkedin.com/in/a-b/", "message", "да",
+               "Hi A,\nmulti-line", "✅ Сообщение отправлено", "ok"]
+        self._write_old_log([row])
+        logger.init_log()
+        with open(logger.LOG_FILE, newline="", encoding="utf-8") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(rows[0], self.OLD_HEADER + ["contact_type"])
+        self.assertEqual(rows[1], row + [""])
+        self.assertTrue(os.path.exists(logger.LOG_FILE + ".bak"))
+        logger.init_log()                       # повторно — без изменений
+        with open(logger.LOG_FILE, newline="", encoding="utf-8") as f:
+            self.assertEqual(list(csv.reader(f)), rows)
+
+    def test_queue_and_counters(self):
+        logger.init_log()
+        job = {"company": "Acme", "title": "BA", "url": "https://x/jobs/view/1/"}
+        logger.write_log(dict(job, recruiter_name="P One", recruiter_url="https://www.linkedin.com/in/p1/",
+                              contact_type="recruiter"), "m", True, "Pending", "connect")
+        logger.write_log(dict(job, recruiter_name="P Two", recruiter_url="https://www.linkedin.com/in/p2/"),
+                         "m", True, "sent", "message")
+        logger.write_log(dict(job, recruiter_name="P Three", recruiter_url="https://www.linkedin.com/in/p3/"),
+                         "m", False, "У профиля нет своей ссылки приглашения — connect не отправляю", "")
+        logger.write_log(dict(job, recruiter_name="P Four", recruiter_url="https://www.linkedin.com/in/p4/"),
+                         "m", False, "Page.goto: Timeout 20000ms exceeded", "")
+        self.assertEqual(logger.get_today_count(), 1)
+        self.assertEqual(logger.get_messaged_urls(), {"https://www.linkedin.com/in/p2/"})
+        self.assertEqual(logger.get_pending_connect_urls(), {"https://www.linkedin.com/in/p1/"})
+        self.assertEqual(logger.get_connects_last_week(), 1)
+        recs = {r["url"]: r for r in logger.get_pending_connect_records()}
+        self.assertEqual(recs["https://www.linkedin.com/in/p1/"]["contact_type"], "recruiter")
+        # окончательный отказ — не повторять; таймаут — повторить
+        self.assertEqual(logger.get_final_failure_urls(), {"https://www.linkedin.com/in/p3/"})
+
+    def test_jobs_state(self):
+        logger.mark_job("https://x/jobs/view/1/", "done", "BA", "Acme")
+        logger.mark_job("https://x/jobs/view/2/", "no_contacts", "BA", "Beta")
+        logger.mark_job("https://x/jobs/view/3/", "open", "BA", "Gamma")
+        st = logger.load_jobs_state()
+        st["https://x/jobs/view/4/"] = dict(st["https://x/jobs/view/2/"], updated="2026-01-01")
+        self.assertEqual(logger.skip_job_reason("https://x/jobs/view/1/", st), "уже отработаны")
+        self.assertEqual(logger.skip_job_reason("https://x/jobs/view/2/", st),
+                         "без контактов, повтор через 7 дней")
+        self.assertEqual(logger.skip_job_reason("https://x/jobs/view/3/", st), "")
+        self.assertEqual(logger.skip_job_reason("https://x/jobs/view/4/", st), "")
+        self.assertEqual(logger.skip_job_reason("https://x/jobs/view/9/", st), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

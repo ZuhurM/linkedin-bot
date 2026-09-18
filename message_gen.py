@@ -1,9 +1,13 @@
 import re
 
 import anthropic
+import config as _cfg
 from config import (
     ANTHROPIC_API_KEY, MY_NAME, MY_ROLE, MY_PITCH, MY_LINKEDIN_URL,
 )
+
+# Подпись в письмах латиницей; если в config.py её нет — берём MY_NAME.
+MY_SIGNATURE = getattr(_cfg, "MY_SIGNATURE", None) or MY_NAME
 
 # Таймаут обязателен: у SDK по умолчанию 10 минут на запрос, и при зависании
 # API бот молча стоял бы всё это время. Две повторные попытки — на сетевые
@@ -16,37 +20,35 @@ MESSAGE_MODEL = "claude-sonnet-5"
 RANKING_MODEL = "claude-haiku-4-5-20251001"
 
 # ---------------------------------------------------------------- шаблоны
-# Используются как запасной вариант, если Claude недоступен.
+# Запасной вариант, если Claude недоступен. Фактов о кандидате здесь нет
+# намеренно: единственный их источник — MY_PITCH в config.py и резюме.
+# Раньше шаблоны дублировали работодателей и цифры и отставали бы от
+# конфига молча.
 
-FULL_MESSAGE_TEMPLATE = """Hello, {first_name}!
+FULL_MESSAGE_TEMPLATE = """Hi {first_name},
 
-My name is Zukhur Mirzomamadov, and I'm a Business Analyst with over 5 years of experience in IT, e-commerce, and fintech (Sber, Yandex.Market, OZON). I work at the intersection of business processes, data, and product.
+I came across the {job_title} role{company_part} and would like to apply. I'm a {my_role}; my background and key results are in the attached resume.
 
-My experience in brief:
-- Business process analysis (AS-IS / TO-BE), requirements gathering and documentation
-- Analytical tooling and dashboards: SQL, Power BI, DataLens, Tableau, Grafana
-- Hypothesis testing, A/B tests, cohort, funnel and unit-economics analysis
-- Working with cross-functional teams and reporting to senior management
+I'd be glad to discuss how my experience could be useful for this role.
 
-I'd be glad to discuss how my experience could be useful for the {job_title} role.
-I'm sending you my resume for review.
+Thank you for your time,
+{signature}"""
 
-Thank you for your time and attention!"""
+REFERRAL_MESSAGE_TEMPLATE = """Hi {first_name},
 
-REFERRAL_MESSAGE_TEMPLATE = """Hello, {first_name}!
+I hope you're doing well. I came across the {job_title} opening{company_part}, and it fits my background as a {my_role} closely.
 
-I hope you're doing well. I came across the {job_title} opening at {company} and I'm very excited about it - it aligns closely with my background in business analysis.
+I'd be very grateful if you could refer me internally or pass my profile to the hiring team.
 
-I have 5+ years of experience in IT, e-commerce, and fintech as a Business Analyst. I'd be incredibly grateful if you could refer me internally or share my profile with the hiring team.
+Job posting: {job_url}
+My LinkedIn: {my_linkedin}
 
-Here is the job posting: {job_url}
+Thank you for considering it,
+{signature}"""
 
-My LinkedIn profile: {my_linkedin}
 
-Thank you so much for considering this - I truly appreciate it!
-
-Best regards,
-Zukhur"""
+def _company_part(company: str) -> str:
+    return f" at {company}" if company and company != "—" else ""
 
 
 # ------------------------------------------------------------- утилиты
@@ -62,12 +64,24 @@ def clean_full_name(raw: str) -> str:
     """
     if not raw:
         return ""
-    text = re.split(r"[•|·]|\d(?:st|nd|rd|th)\b", raw.strip())[0]
+    # Без границы слова после "2nd": LinkedIn клеит степень к должности
+    # ("2ndTalent Acquisition"), и с \b хвост не отрезался.
+    text = re.split(r"[•|·]|\d(?:st|nd|rd|th)", raw.strip())[0]
+    # Бейджи, приклеенные к имени без разделителя: "Bogdan K. is open to
+    # workBogdan K.", "Ali Karim hiring". Без границы слова после "work" —
+    # дальше сразу идёт повтор имени.
+    text = re.sub(r"\s*(?:is open to work|open to work|open_to_work|is hiring)\s*",
+                  " ", text, flags=re.I)
+    text = re.sub(r"(?:^|\s)hiring(?=\s|$)", " ", text, flags=re.I)
     # Не трогаем точку на границе: это часто инициал ("M."), а не мусор.
     # Срезав её только у второго повтора, сломали бы дедуп ниже.
-    text = text.strip(" ,;")
+    text = " ".join(text.split()).strip(" ,;")
     if not text:
         return ""
+    # Имя, склеенное само с собой без пробела: "Marc KaufmanMarc Kaufman".
+    half = len(text) // 2
+    if len(text) % 2 == 0 and half > 1 and text[:half] == text[half:]:
+        text = text[:half]
     words = text.split()
     n = len(words)
     if n >= 2 and n % 2 == 0 and words[: n // 2] == words[n // 2 :]:
@@ -86,7 +100,7 @@ def first_name_of(full_name: str) -> str:
         return "there"
     text = full_name.strip()
     # обрезаем по разделителям, с которых начинается «мусорный хвост»
-    text = re.split(r"[•|·]|\d(?:st|nd|rd|th)\b", text)[0]
+    text = re.split(r"[•|·]|\d(?:st|nd|rd|th)", text)[0]
     words = [w for w in text.split() if w]
     if not words:
         return "there"
@@ -136,7 +150,8 @@ def _candidate_block() -> str:
     # Питч многострочный и структурированный — схлопывать его в одну строку
     # нельзя, иначе теряются разделы и списки достижений.
     return f"""CANDIDATE (the person writing):
-- Name: {MY_NAME} (Zukhur Mirzomamadov)
+- Name: {MY_NAME}
+- Signs messages as: {MY_SIGNATURE}
 - Target role: {MY_ROLE}
 - LinkedIn: {MY_LINKEDIN_URL}
 
@@ -233,11 +248,14 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - recruite
 - Name the exact vacancy the candidate is applying to and include its link
   verbatim: {job_url or 'n/a'}
 - Mention that the resume is attached.
-- End with a polite call to discuss."""
+- End with a polite call to discuss.
+- Sign off as {MY_SIGNATURE}."""
     text = _ask_claude(prompt, 2000)
     if not text:
         text = FULL_MESSAGE_TEMPLATE.format(
-            first_name=first_name, job_title=job_title or "this")
+            first_name=first_name, job_title=job_title or "this",
+            company_part=_company_part(company), my_role=MY_ROLE,
+            signature=MY_SIGNATURE)
     # Ссылка на вакансию обязательна: получатель должен видеть, о какой
     # именно позиции речь, без догадок.
     if job_url and job_url not in text:
@@ -269,12 +287,14 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - {who}.
   the hiring team. Make the ask easy to say yes to.
 - Include the job link exactly as: {job_url}
 - Include the LinkedIn profile exactly as: {MY_LINKEDIN_URL}
-- Sign off as Zukhur."""
+- Sign off as {MY_SIGNATURE}."""
     text = _ask_claude(prompt, 2000)
     if not text:
         return REFERRAL_MESSAGE_TEMPLATE.format(
-            first_name=first_name, company=company, job_url=job_url,
-            my_linkedin=MY_LINKEDIN_URL, job_title=job_title or "an open")
+            first_name=first_name, company_part=_company_part(company),
+            job_url=job_url, my_linkedin=MY_LINKEDIN_URL,
+            job_title=job_title or "open", my_role=MY_ROLE,
+            signature=MY_SIGNATURE)
 
     # страхуемся: ссылки должны присутствовать
     if job_url and job_url not in text:
@@ -318,21 +338,22 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''}.
 - Then {ask}.
 - Name the exact vacancy and include its link verbatim: {job_url or 'n/a'}
 - Mention that the resume is attached.
-- Keep it easy to reply to."""
+- Keep it easy to reply to.
+- Sign off as {MY_SIGNATURE}."""
 
     text = _ask_claude(prompt, 2000)
     if not text:
+        request = ("Would you be open to referring me internally or passing my "
+                   "profile to the hiring team?"
+                   if contact_type in ("hr", "referral") else
+                   "Would it make sense to have a short conversation about the role?")
         text = (f"Hi {first_name},\n\n"
                 f"Thank you for connecting!\n\n"
-                f"I'm a Business Analyst with 5+ years in IT, e-commerce and fintech "
-                f"(Sber, Yandex.Market, OZON), focused on process analysis, requirements "
-                f"and BI tooling (SQL, Power BI, DataLens, Grafana).\n\n"
-                f"I'm interested in the {job_title or 'open Business Analyst'} role"
-                f"{f' at {company}' if company and company != '—' else ''}. "
-                f"Would you be open to referring me internally or passing my profile "
-                f"to the hiring team?\n\n"
+                f"I'm a {MY_ROLE} and I'm interested in the "
+                f"{job_title or f'open {MY_ROLE}'} role{_company_part(company)}. "
+                f"{request}\n\n"
                 f"I'm attaching my resume for reference.\n\n"
-                f"Thank you!\nZukhur")
+                f"Thank you!\n{MY_SIGNATURE}")
     if job_url and job_url not in text:
         text += f"\n\nJob posting: {job_url}"
     return text

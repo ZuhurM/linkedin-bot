@@ -9,6 +9,7 @@ LINKEDIN_EMAIL    = "you@example.com"
 LINKEDIN_PASSWORD = "ЗАПОЛНИ"
 
 MY_NAME = "Зухур"
+MY_SIGNATURE = "Zukhur"          # подпись в письмах (они на английском)
 MY_ROLE = "Business Analyst"
 
 # Единственный источник фактов о кандидате для генератора сообщений.
@@ -157,7 +158,7 @@ MAX_CONNECTS_PER_WEEK = 80
 MIN_DELAY_SECONDS    = 40
 MAX_DELAY_SECONDS    = 100
 WORK_HOURS_START     = 9
-WORK_HOURS_END       = 23   # расширено для теста
+WORK_HOURS_END       = 23
 
 # --- Файлы ---
 LOG_FILE      = "log.csv"

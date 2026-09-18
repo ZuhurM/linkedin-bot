@@ -13,6 +13,14 @@ def copy_to_clipboard(text: str):
     subprocess.run(['pbcopy'], input=text.encode('utf-8'), check=True)
 
 
+def _clipboard_read() -> str:
+    """Текущий текст буфера — чтобы вернуть его после вставки письма."""
+    try:
+        return subprocess.run(['pbpaste'], capture_output=True, timeout=3).stdout.decode('utf-8', 'ignore')
+    except Exception:
+        return ""
+
+
 def dismiss_popups(page: Page):
     try:
         close = page.wait_for_selector(
@@ -90,7 +98,8 @@ def close_all_chats(page: Page):
         pass
 
 
-_FORBIDDEN_FRAME_MARKERS = ("/preload/", "_bprMode")
+# Служебные фреймы LinkedIn: не запрет, а низкий приоритет (см. get_msg_frame).
+_LOW_PRIORITY_FRAME_MARKERS = ("/preload/", "_bprMode")
 
 
 def get_msg_frame(page: Page) -> Frame | None:
@@ -104,7 +113,7 @@ def get_msg_frame(page: Page) -> Frame | None:
     низкий приоритет при выборе, а не запрет; правильность чата проверяет
     _chat_belongs_to() уже ПОСЛЕ того, как фрейм найден.
     """
-    ordinary, forbidden = [], []
+    ordinary, low = [], []
     for frame in page.frames:
         try:
             has_input = frame.evaluate("""
@@ -119,9 +128,9 @@ def get_msg_frame(page: Page) -> Frame | None:
         if not has_input:
             continue
         url = frame.url or ""
-        (forbidden if any(m in url for m in _FORBIDDEN_FRAME_MARKERS) else ordinary).append(frame)
+        (low if any(m in url for m in _LOW_PRIORITY_FRAME_MARKERS) else ordinary).append(frame)
 
-    for pool in (ordinary, forbidden):
+    for pool in (ordinary, low):
         for f in pool:
             if f is page.main_frame:
                 return f
@@ -134,7 +143,12 @@ def get_msg_frame(page: Page) -> Frame | None:
 
 
 def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
-    """Вставляет текст через pbcopy + Cmd+V — самый надёжный способ на Mac."""
+    """Вставляет текст через pbcopy + Cmd+V — самый надёжный способ на Mac.
+
+    Буфер обмена пользователя после вставки возвращаем как был: каждое
+    письмо затирало то, что человек скопировал для своих дел.
+    """
+    saved_clipboard = _clipboard_read()
     try:
         # Шаг 1: копируем текст в буфер обмена через pbcopy
         copy_to_clipboard(text)
@@ -211,6 +225,14 @@ def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
     except Exception as e:
         print(f"   ⚠️ insert_text ошибка: {e}")
         return False
+    finally:
+        # Пустой или нетекстовый буфер (картинка) не трогаем — pbpaste для
+        # него отдаёт пустую строку, и запись стёрла бы содержимое.
+        if saved_clipboard:
+            try:
+                copy_to_clipboard(saved_clipboard)
+            except Exception:
+                pass
 
 
 
@@ -470,10 +492,9 @@ class KnownConversations:
     была нужнее всего. Теперь при ok=False прогон останавливается.
     """
 
-    def __init__(self, names=None, ok=False, rows=0):
+    def __init__(self, names=None, ok=False):
         self.names = names or set()
         self.ok = ok
-        self.rows = rows
 
     def __len__(self):
         return len(self.names)
@@ -563,7 +584,7 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConvers
         print("   ⚠️ Список диалогов пуст — не доверяю результату")
         return KnownConversations(ok=False)
 
-    return KnownConversations(names=names, ok=True, rows=len(names))
+    return KnownConversations(names=names, ok=True)
 
 
 def already_in_conversations(name: str, known: KnownConversations) -> bool:
