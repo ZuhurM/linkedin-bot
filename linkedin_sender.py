@@ -235,24 +235,77 @@ def send_in_frame(frame: Frame) -> bool:
     return bool(result)
 
 
+_ATTACHMENT_COUNT_JS = """
+    (key) => {
+        var body = ((document.body ? document.body.innerText : '') || '').toLowerCase();
+        var n = 0, i = -1;
+        if (key) {
+            while ((i = body.indexOf(key, i + 1)) >= 0) n++;
+        }
+        document.querySelectorAll('button').forEach(function(b){
+            var l = (b.getAttribute('aria-label') || '').toLowerCase();
+            if (/remove|delete/.test(l) && /attach|file|\\.pdf/.test(l)) n++;
+        });
+        return n;
+    }
+"""
+
+
+def _attachment_count(frame: Frame, cv_path: str) -> int:
+    """Сколько следов вложения видно в композере: имя файла и кнопки «убрать»."""
+    key = Path(cv_path).stem[:14].lower()
+    try:
+        return int(frame.evaluate(_ATTACHMENT_COUNT_JS, key) or 0)
+    except Exception:
+        return 0
+
+
+def _remove_attachments(frame: Frame):
+    """Снимает вложения из композера — иначе черновик утащит их в следующий раз."""
+    try:
+        frame.evaluate("""
+            () => {
+                document.querySelectorAll('button').forEach(function(b){
+                    var l = (b.getAttribute('aria-label') || '').toLowerCase();
+                    if (/remove|delete/.test(l) && /attach|file|\\.pdf/.test(l)) {
+                        try { b.click(); } catch (e) {}
+                    }
+                });
+            }
+        """)
+    except Exception:
+        pass
+
+
 def attach_cv_in_frame(page: Page, frame: Frame, cv_path: str) -> bool:
-    """Прикрепляет CV через input[type=file] в нужном фрейме."""
+    """Прикрепляет CV и ПОДТВЕРЖДАЕТ, что вложение появилось в композере.
+
+    set_input_files сам по себе ничего не доказывает: файл может не пройти
+    (размер, тип, гонка с отрисовкой), а текст письма при этом обещает
+    резюме. Раньше результат вообще не проверялся — «I'm attaching my
+    resume» могло уйти без вложения. Считаем следы вложения ДО и ПОСЛЕ:
+    в треде с историей имя файла может встречаться и в старых сообщениях.
+    """
     try:
         abs_path = str(Path(cv_path).resolve())
         if not Path(abs_path).exists():
             print(f"   ⚠️  CV не найден: {abs_path}")
             return False
-        # Ищем input в нужном фрейме
         file_input = frame.query_selector('input[type="file"]')
         if not file_input:
-            # Fallback — в главном фрейме
             file_input = page.query_selector('input[type="file"]')
-        if file_input:
-            file_input.set_input_files(abs_path)
-            human_delay(2, 3)
-            print("   📎 CV прикреплён")
-            return True
-        print("   ⚠️  input[type=file] не найден")
+        if not file_input:
+            print("   ⚠️  input[type=file] не найден")
+            return False
+
+        before = _attachment_count(frame, cv_path)
+        file_input.set_input_files(abs_path)
+        for _ in range(8):
+            human_delay(1.0, 1.5)
+            if _attachment_count(frame, cv_path) > before:
+                print("   📎 CV прикреплён")
+                return True
+        print("   ⚠️  Файл передан, но вложение в композере не появилось")
         return False
     except Exception as e:
         print(f"   ⚠️  Ошибка CV: {e}")
@@ -282,79 +335,52 @@ def get_btn_type(page: Page) -> str:
     except Exception:
         pass
 
+    # Кнопки соседей из сайдбара выглядят так же, как кнопки владельца:
+    # "Message <Имя>", "Invite <Имя> to connect", "Pending, ... sent to
+    # <Имя>". Отличие одно — имя в aria-label. Поэтому статус читаем только
+    # с кнопок, где стоит имя владельца профиля, а Message — только с его
+    # собственной ссылки (у неё aria-label пустой, у соседей — с именем).
+    # Без этого висящее приглашение соседу (Nadia Sultana в сайдбаре) делало
+    # ЧУЖОЙ профиль "уже приглашённым", а сайдбарный "Message John" —
+    # "доступным для письма".
+    owner = _profile_owner_name(page)
+    owner_key = " ".join(_norm_name(owner).split()[:2])
     return page.evaluate("""
-        (function() {
-            // Ищем ТОЛЬКО в основном контенте (<main>) — иначе попадаем на
-            // глобальную иконку "Message" в шапке LinkedIn (у неё часто нет
-            // aria-label, просто текст "Message"), которая ничего не говорит
-            // о статусе связи с человеком на этой странице.
+        (function(ownerKey) {
             var scope = document.querySelector('main') || document.body;
-            var btns = scope.querySelectorAll('button, a');
-            var labels = [];
-            for (var i = 0; i < btns.length; i++) {
-                labels.push((btns[i].getAttribute('aria-label') || btns[i].innerText || '').trim());
+            var els = scope.querySelectorAll('button, a');
+            var items = [];
+            for (var i = 0; i < els.length; i++) {
+                items.push({
+                    label: (els[i].getAttribute('aria-label') || '').trim(),
+                    text: (els[i].innerText || '').trim(),
+                    href: els[i].getAttribute('href') || ''
+                });
             }
-            // Проверяем в порядке ПРИОРИТЕТА статуса, а не в порядке DOM.
-            // Иначе кнопка Message, стоящая в разметке выше, перебивает
-            // Pending — и мы заново шлём connect тому, у кого запрос уже висит.
-            for (var i = 0; i < labels.length; i++) {
-                // aria-label у этой кнопки — целая фраза:
-                // "Pending, click to withdraw invitation sent to <Имя>".
-                // Точное сравнение с 'Pending' не срабатывало никогда.
-                if (labels[i].indexOf('Pending') === 0) return 'pending';
+            function mine(label) {
+                return !!ownerKey && label.toLowerCase().indexOf(ownerKey) >= 0;
             }
-            for (var i = 0; i < labels.length; i++) {
-                if (labels[i] === 'Message' || labels[i].indexOf('Message ') === 0) return 'message';
+            // Порядок = приоритет статуса, не порядок в DOM: иначе Message,
+            // стоящая в разметке выше, перебивает Pending, и мы заново шлём
+            // connect тому, у кого запрос уже висит.
+            for (var i = 0; i < items.length; i++) {
+                // "Pending, click to withdraw invitation sent to <Имя>" —
+                // точное сравнение с 'Pending' не срабатывало никогда.
+                if (items[i].label.indexOf('Pending') === 0 && mine(items[i].label)) return 'pending';
             }
-            for (var i = 0; i < labels.length; i++) {
-                if (labels[i] === 'Connect' || labels[i].indexOf('Connect ') === 0 ||
-                    labels[i].indexOf('Invite') === 0) return 'connect';
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                if (!it.label && it.text === 'Message' &&
+                    (it.href.indexOf('/messaging/compose/') >= 0 || !it.href)) return 'message';
+            }
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                if ((!it.label && it.text === 'Connect') ||
+                    (it.label.indexOf('Invite') === 0 && mine(it.label))) return 'connect';
             }
             return 'unknown';
-        })()
-    """)
-
-
-def _wait_conversation_history(frame: Frame, target_name: str, attempts: int = 8):
-    """True — история есть, False — её точно нет, None — не удалось понять.
-
-    Отличать «пусто» от «не загрузилось» критично: на нерасрисованной панели
-    любая проверка вернёт «пусто», и человек получит второе письмо.
-    Признак загрузки — появление в панели имени собеседника или служебных
-    подписей диалога.
-    """
-    name_parts = [w for w in re.split(r"[^\w\-]+", (target_name or "")) if len(w) > 2]
-    for _ in range(attempts):
-        try:
-            info = frame.evaluate("""
-                (function(){
-                    var body = document.body ? (document.body.innerText || '') : '';
-                    return {
-                        text: body,
-                        bubbles: document.querySelectorAll(
-                            '.msg-s-event-listitem, [class*="msg-s-event"], ' +
-                            '[class*="message-item"], li[class*="event"]').length
-                    };
-                })()
-            """) or {}
-        except Exception:
-            info = {}
-
-        text = info.get("text") or ""
-        if info.get("bubbles"):
-            return True
-        # следы отправленных сообщений и разделители дат
-        if re.search(r"You sent|Вы отправили|has been deleted|"
-                     r"\bTODAY\b|\bYESTERDAY\b|Sent \d", text):
-            return True
-
-        loaded = ("Write a message" in text or "Enter message recipients" in text
-                  or any(p in text for p in name_parts))
-        if loaded:
-            # панель отрисовалась, следов переписки нет — контакт новый
-            return False
-        human_delay(1.0, 1.6)
-    return None
+        })
+    """, owner_key)
 
 
 def _norm_name(name: str) -> str:
@@ -557,111 +583,6 @@ def already_in_conversations(name: str, known: KnownConversations) -> bool:
     return any(n in k or k in n for k in known.names if len(k) > 4)
 
 
-def has_existing_conversation(page: Page, recruiter_url: str) -> bool:
-    """
-    Проверяет есть ли реальная переписка. Требует открыть чат — LinkedIn не
-    даёт этой информации иначе, обойтись без клика по Message нельзя.
-
-    Раньше финальный fallback сканировал ВСЕ фреймы страницы без разбора,
-    включая служебный /preload/ фрейм — тот самый, что позже привёл к
-    отправке письма не тому адресату (см. get_msg_frame). Если в нём лежала
-    чужая старая переписка, бот мог решить "переписка есть" для совершенно
-    нового человека и молча его пропустить. Теперь ответ берётся только из
-    фрейма, ДОКАЗАННО принадлежащего этому профилю (_chat_belongs_to) —
-    иначе честно считаем контакт новым, а не гадаем по случайному фрейму.
-
-    Заодно: 'Playwright locators' из старой версии
-    (page.locator('.msg-s-event-listitem')) не видят содержимое iframe —
-    список сообщений живёт именно там, так что эта проверка не срабатывала
-    ни разу и вся реальная работа шла через небезопасный перебор фреймов.
-    """
-    try:
-        page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
-        human_delay(1.5, 2.0)
-        dismiss_popups(page)
-        close_all_chats(page)
-        human_delay(1.5, 2.0)
-
-        target_name = _profile_name(page)
-        target_urns = _profile_urns(page)
-        url_before = page.url
-
-        # Кликаем Message (только внутри <main> — иначе можно попасть на
-        # глобальную иконку сообщений в шапке)
-        clicked = page.evaluate("""
-            (function(){
-                var scope = document.querySelector('main') || document.body;
-                var btns = scope.querySelectorAll('button, a');
-                for (var i = 0; i < btns.length; i++) {
-                    var txt = (btns[i].innerText || '').trim();
-                    var label = (btns[i].getAttribute('aria-label') || '').trim();
-                    if (txt === 'Message' || label === 'Message' || label.indexOf('Message ') === 0) {
-                        btns[i].click();
-                        return true;
-                    }
-                }
-                return false;
-            })()
-        """)
-        if not clicked:
-            return False
-
-        human_delay(2.5, 3.5)
-        url_after = page.url
-
-        # Метод 1: URL изменился на /messaging/ → существующий чат
-        if '/messaging/' in url_after and '/messaging/' not in url_before:
-            print(f"   🔍 URL→messaging → переписка есть")
-            page.go_back()
-            human_delay(1.5, 2.0)
-            close_all_chats(page)
-            return True
-
-        # Метод 2: заголовок "New message" виден → точно новый контакт
-        try:
-            new_msg_locator = page.get_by_text("New message", exact=True)
-            if new_msg_locator.is_visible(timeout=2000):
-                print(f"   🔍 Заголовок 'New message' → новый контакт")
-                close_all_chats(page)
-                return False
-        except Exception:
-            pass
-
-        # Метод 3: смотрим в фрейм, который точно принадлежит этому человеку
-        frame = get_msg_frame(page)
-        if frame:
-            ok, why = _chat_belongs_to(frame, recruiter_url, target_name,
-                                       page=page, target_urns=target_urns)
-            if not ok:
-                print(f"   ⚠️ {why} — статус переписки не подтверждён, считаю новым контактом")
-                close_all_chats(page)
-                return False
-
-            # Панель диалога подгружается с задержкой. Раньше проверка
-            # срабатывала сразу и на пустой ещё панели делала вывод «истории
-            # нет» — из-за этого человеку уходило ВТОРОЕ письмо. Поэтому
-            # различаем «переписки нет» и «тред ещё не отрисовался»: ждём,
-            # пока в панели появится хоть что-то предметное.
-            history = _wait_conversation_history(frame, target_name)
-            if history is True:
-                print("   🔍 Найдена история переписки → уже писали")
-                close_all_chats(page)
-                return True
-            if history is None:
-                print("   ⚠️ Панель диалога не загрузилась — не рискую, считаю что писали")
-                close_all_chats(page)
-                return True
-
-        print(f"   🔍 Ничего не найдено → считаем новым контактом")
-        close_all_chats(page)
-        return False
-
-    except Exception as e:
-        print(f"   ⚠️ has_existing_conversation ошибка: {str(e)[:100]}")
-        close_all_chats(page)
-        return False
-
-
 def _profile_name(page: Page) -> str:
     """Имя человека со страницы его профиля.
 
@@ -747,20 +668,6 @@ def _own_message_link(page: Page) -> tuple:
     return href, (m.group(1) if m else "")
 
 
-def _profile_urns(page: Page) -> set:
-    """URN-идентификаторы (ACoAA...) со страницы профиля.
-
-    Нужны, чтобы сверять адресата на странице мессенджера: LinkedIn кладёт
-    URN получателя прямо в URL треда (?recipient=ACoAA...), а вот сравнить
-    его с человекочитаемым /in/slug напрямую нельзя.
-    """
-    try:
-        html = page.content()
-    except Exception:
-        return set()
-    return set(re.findall(r"ACoAA[A-Za-z0-9_-]+", html))
-
-
 def _chat_recipient(frame: Frame) -> dict:
     """Кому принадлежит открытый чат: ссылки на профиль и текст шапки."""
     try:
@@ -837,7 +744,13 @@ def _chat_belongs_to(frame: Frame, target_url: str, target_name: str,
     parts = [w for w in re.split(r"[^\w\-]+", (target_name or "").lower()) if len(w) > 2]
     if not parts:
         return False, "имя адресата неизвестно — не рискую отправлять"
-    if any(w in text for w in parts):
+    # Нужны имя И фамилия, а не любое слово из имени: по одному "ali" или
+    # "muhammad" совпадает половина чатов. Одиночное имя — только длинное.
+    # Сравниваем целые слова, не подстроки: "hammad" находился внутри
+    # "muhammad", и Muhammad Hammad подтверждался чатом с Muhammad Ali.
+    words = set(re.findall(r"[\w\-]+", text))
+    need = parts[:2]
+    if all(w in words for w in need) and (len(need) == 2 or len(need[0]) >= 4):
         return True, "чат подтверждён по имени в шапке"
     if slugs:
         return False, (f"открыт чат другого человека ({', '.join(slugs[:2])}), "
@@ -866,115 +779,90 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
         human_delay(0.5, 1.0)
 
         target_name = _profile_name(page)
-        target_urns = _profile_urns(page)
 
-        # Открываем переписку прямой ссылкой — надёжнее клика (см. коммент
-        # к _own_message_link). URN оттуда же даёт точную сверку адресата.
+        # Переписку открываем ТОЛЬКО по собственной ссылке владельца профиля
+        # (см. _own_message_link), и URN адресата берём из неё же.
+        #
+        # Запасного клика по кнопке Message больше нет. Он брал первую
+        # кнопку с aria-label "Message <Имя>" — а это кнопки соседей из
+        # сайдбара, — и сверка адресата тогда шла по ВСЕМ URN, найденным в
+        # HTML профиля, включая тех же соседей: чужой чат проходил проверку.
+        # Тот же класс ошибки, что 11.09 отправил приглашение Nadia Sultana
+        # вместо Muhsen Ahmed. Нет своей ссылки — не пишем.
         compose_url, own_urn = _own_message_link(page)
-        if own_urn:
-            target_urns = {own_urn}
-        opened = False
-        if compose_url:
+        if not compose_url:
+            return {"success": False,
+                    "reason": "У профиля нет своей ссылки на переписку — не пишу"}
+        if not own_urn:
+            return {"success": False,
+                    "reason": "В ссылке на переписку нет URN адресата — сверить не с чем, не пишу"}
+        target_urns = {own_urn}
+
+        def open_thread():
+            """None — переписка открыта; dict — причина отказа."""
             try:
                 page.goto(compose_url, wait_until="domcontentloaded", timeout=20000)
-                human_delay(2.5, 3.5)
-                dismiss_popups(page)
-                if _premium_paywall(page):
-                    return {"success": False,
-                            "reason": "LinkedIn требует Premium для письма этому человеку"}
-                opened = True
             except Exception as e:
-                print(f"   ⚠️ Переход к переписке не удался: {str(e)[:80]}")
+                return {"success": False,
+                        "reason": f"Переход к переписке не удался: {str(e)[:80]}"}
+            human_delay(2.5, 3.5)
+            dismiss_popups(page)
+            if _premium_paywall(page):
+                return {"success": False,
+                        "reason": "LinkedIn требует Premium для письма этому человеку"}
+            return None
 
-        # Кликаем Message только если НЕ перешли по прямой ссылке: после
-        # перехода мы уже на странице переписки, кнопки Message там нет —
-        # попытка её кликнуть заваливала отправку тем, кто принял запрос.
-        if not opened:
-            clicked = page.evaluate("""
-                (function(){
-                    var scope = document.querySelector('main') || document.body;
-                    var btns = scope.querySelectorAll('button, a');
-                    for (var i = 0; i < btns.length; i++) {
-                        var txt = (btns[i].innerText || btns[i].textContent || '').trim();
-                        var label = (btns[i].getAttribute('aria-label') || '').trim();
-                        if (txt === 'Message' || label === 'Message' ||
-                            label.indexOf('Message ') === 0) { btns[i].click(); return true; }
-                    }
-                    return false;
-                })()
-            """)
-            if not clicked:
-                return {"success": False, "reason": "Кнопка Message не найдена"}
-            human_delay(2, 3)
+        failed = open_thread()
+        if failed:
+            return failed
 
-        # Находим фрейм с чатом
-        msg_frame = None
-        for _ in range(5):
-            msg_frame = get_msg_frame(page)
-            if msg_frame:
+        # ЗАЩИТА: открытый чат должен принадлежать адресату. Мы сами перешли
+        # по ссылке с recipient=URN; если LinkedIn перекинул на чужой тред
+        # (бывало с зависшей прошлой перепиской), адрес страницы это покажет.
+        # Тред подгружается не сразу, поэтому перечитываем несколько раз, а
+        # при неудаче один раз открываем переписку заново — той же ссылкой,
+        # без кликов по кнопкам.
+        msg_frame, ok, why = None, False, "чат не проверен"
+        for round_no in range(2):
+            for _ in range(6):
+                msg_frame = get_msg_frame(page) or msg_frame
+                if msg_frame:
+                    ok, why = _chat_belongs_to(msg_frame, recruiter_url, target_name,
+                                               page=page, target_urns=target_urns)
+                    if ok:
+                        break
+                human_delay(1.5, 2.2)
+            if ok:
                 break
-            human_delay(1, 1.5)
+            if round_no == 0:
+                print(f"   ⏳ {why} — открываю переписку заново...")
+                close_all_chats(page)
+                failed = open_thread()
+                if failed:
+                    return failed
 
         if not msg_frame:
             return {"success": False, "reason": "Фрейм чата не найден"}
-
-        # ЗАЩИТА: убеждаемся, что открытый чат — именно с этим человеком.
-        #
-        # LinkedIn держит последнюю переписку открытой МЕЖДУ запусками бота,
-        # и в первый момент после клика по Message в preload-фрейме ещё висит
-        # предыдущий тред. Раньше проверка срабатывала сразу и объявляла чат
-        # чужим, хотя через пару секунд он переключался на нужного человека —
-        # из-за этого терялась большая часть писем. Поэтому ждём переключения,
-        # перечитывая фрейм, и только потом сдаёмся.
-        ok, why = False, "чат не проверен"
-        for attempt in range(6):
-            msg_frame = get_msg_frame(page) or msg_frame
-            ok, why = _chat_belongs_to(msg_frame, recruiter_url, target_name,
-                                       page=page, target_urns=target_urns)
-            if ok:
-                break
-            if attempt == 0:
-                print(f"   ⏳ {why} — жду переключения чата...")
-            human_delay(1.5, 2.2)
-
         if not ok:
             print(f"   🛑 {why} — НЕ отправляю")
-            # Последняя попытка: перезагружаем профиль и открываем чат заново
             close_all_chats(page)
-            human_delay(1.0, 1.6)
-            page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
-            human_delay(2, 3)
-            dismiss_popups(page)
-            page.evaluate("""
-                (function(){
-                    var scope = document.querySelector('main') || document.body;
-                    var btns = scope.querySelectorAll('button, a');
-                    for (var i = 0; i < btns.length; i++) {
-                        var txt = (btns[i].innerText || '').trim();
-                        var label = (btns[i].getAttribute('aria-label') || '').trim();
-                        if (txt === 'Message' || label === 'Message' ||
-                            label.indexOf('Message ') === 0) { btns[i].click(); return; }
-                    }
-                })()
-            """)
-            for _ in range(4):
-                human_delay(1.5, 2.2)
-                msg_frame = get_msg_frame(page) or msg_frame
-                ok, why = _chat_belongs_to(msg_frame, recruiter_url, target_name,
-                                           page=page, target_urns=target_urns)
-                if ok:
-                    break
-            if not ok:
-                close_all_chats(page)
-                return {"success": False,
-                        "reason": f"Чат не подтверждён ({why}) — сообщение НЕ отправлено"}
+            return {"success": False,
+                    "reason": f"Чат не подтверждён ({why}) — сообщение НЕ отправлено"}
         print(f"   🔒 {why}")
 
-        # Прикрепляем CV
-        if CV_FILE:
-            attach_cv_in_frame(page, msg_frame, CV_FILE)
-            human_delay(2, 3)
-            msg_frame = get_msg_frame(page) or msg_frame
+        # Резюме. Текст письма обещает вложение, поэтому без него письмо не
+        # уходит — раньше результат прикрепления не проверялся вовсе.
+        if not CV_FILE:
+            close_all_chats(page)
+            return {"success": False,
+                    "reason": "CV_FILE не задан, а письмо обещает вложение — не отправляю"}
+        if not attach_cv_in_frame(page, msg_frame, CV_FILE):
+            _remove_attachments(msg_frame)
+            close_all_chats(page)
+            return {"success": False,
+                    "reason": "Резюме не прикрепилось, а письмо обещает вложение — не отправляю"}
+        human_delay(1.0, 2.0)
+        msg_frame = get_msg_frame(page) or msg_frame
 
         # Вставляем текст
         ok = insert_text_in_frame(msg_frame, message, page)

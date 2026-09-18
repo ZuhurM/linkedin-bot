@@ -312,12 +312,88 @@ def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
         return results[:max_results]
 
 
+# Блок людей на странице вакансии. Режим "show_all" — найти блок и нажать в
+# нём "Show all", если есть; "extract" — собрать людей из блока.
+_HIRING_TEAM_JS = """
+(function(mode){
+    var pats = /meet the hiring team|hiring team|people you can reach out to|job poster/i;
+    var heads = [];
+    document.querySelectorAll('h1,h2,h3,h4,h5,h6,span,div,p,strong').forEach(function(el){
+        if (el.children.length > 3) return;
+        var t = (el.innerText || '').trim();
+        if (t && t.length < 60 && pats.test(t)) heads.push(el);
+    });
+    // От заголовка поднимаемся до ближайшего предка со ссылками на профили —
+    // это и есть карточка блока. Выше секции не уходим: узел с текстом на
+    // тысячи символов — уже вся страница, а не блок команды.
+    var box = null;
+    for (var h = 0; h < heads.length && !box; h++) {
+        var el = heads[h], depth = 0;
+        while (el && el !== document.body && depth < 8) {
+            if (el.querySelector && el.querySelector('a[href*="/in/"]')) {
+                if ((el.innerText || '').length < 3000) box = el;
+                break;
+            }
+            el = el.parentElement; depth++;
+        }
+    }
+    if (!box) return {found: false, clicked: false, people: []};
+
+    if (mode === 'show_all') {
+        var btns = box.querySelectorAll('button');
+        for (var b = 0; b < btns.length; b++) {
+            if (/^show all/i.test((btns[b].innerText || '').trim())) {
+                btns[b].click();
+                return {found: true, clicked: true, people: []};
+            }
+        }
+        return {found: true, clicked: false, people: []};
+    }
+
+    function linesOf(el) {
+        return (el.innerText || '').trim().split('\\n')
+                 .map(function(s){ return s.trim(); }).filter(Boolean);
+    }
+    var people = [], seen = {};
+    var links = Array.prototype.slice.call(box.querySelectorAll('a[href*="/in/"]'));
+    // Сначала ссылки с текстом (имя), потом ссылки-аватары без текста —
+    // иначе аватар займёт URL первым, а имени при нём нет.
+    links.sort(function(a, b){ return (linesOf(b).length ? 1 : 0) - (linesOf(a).length ? 1 : 0); });
+    links.forEach(function(l){
+        var h = l.getAttribute('href') || '';
+        var url = h.indexOf('http') === 0 ? h.split('?')[0]
+                                          : 'https://www.linkedin.com' + h.split('?')[0];
+        if (seen[url]) return;
+        var lines = linesOf(l);
+        if (!lines.length) {
+            var c = l.closest('li, div');
+            lines = c ? linesOf(c) : [];
+        }
+        if (!lines.length) return;
+        var name = lines[0].split(' · ')[0].split('·')[0].trim();
+        if (name.length < 2 || name === 'LinkedIn Member' || /premium/i.test(name) || pats.test(name)) return;
+        // Должность — первая строка после имени, которая не бейдж степени
+        // ("• 1st") и не подпись "Job poster".
+        var role = '';
+        for (var k = 1; k < lines.length; k++) {
+            if (/^[·•]?\\s*(1st|2nd|3rd)\\+?$/.test(lines[k]) || /job poster/i.test(lines[k])) continue;
+            role = lines[k].slice(0, 120);
+            break;
+        }
+        seen[url] = true;
+        people.push({name: name, url: url, role: role});
+    });
+    return {found: true, clicked: false, people: people.slice(0, 3)};
+})
+"""
+
+
 def get_recruiters_from_job(page, job: dict) -> list:
     """
     Открывает страницу вакансии.
-    Возвращает список рекрутеров [{name, url}] найденных на странице.
-    Если есть кнопка Show all — кликает и берёт всех (до 3).
-    Если рекрутеров нет — возвращает [].
+    Возвращает людей из блока hiring team [{name, url, role}] — до 3.
+    Если есть кнопка Show all внутри блока — кликает и берёт всех.
+    Если блока или людей нет — возвращает [].
     """
     recruiters = []
     try:
@@ -357,40 +433,20 @@ def get_recruiters_from_job(page, job: dict) -> list:
         if company and (not job.get("company") or job["company"] == "—"):
             job["company"] = company
 
-        # Проверяем есть ли кнопка "Show all" в секции People you can reach out to
-        show_all = page.query_selector("button:has-text('Show all'), a:has-text('Show all')")
-        if show_all and show_all.is_visible():
+        # Людей берём ТОЛЬКО из блока "Meet the hiring team" / "People you
+        # can reach out to". Раньше брались первые три ссылки /in/ со всей
+        # страницы — а там и автор поста, и "похожие люди": письмо «вы
+        # рекрутер по этой вакансии» могло уйти постороннему.
+        res = page.evaluate(_HIRING_TEAM_JS, "show_all")
+        if not res.get("found"):
+            print("   ℹ️  Блока hiring team на странице нет")
+            return []
+        if res.get("clicked"):
             print("   🖱️  Кликаю Show all...")
-            show_all.click()
             human_delay(2, 3)
-            try:
-                page.wait_for_selector("a[href*='/in/']", timeout=5000)
-            except Exception:
-                pass
-
-        # Извлекаем все /in/ ссылки с именами
-        found = page.evaluate("""
-            (function(){
-                var results = [], seen = {};
-                var links = document.querySelectorAll("a[href*='/in/']");
-                for (var i = 0; i < links.length; i++) {
-                    var l = links[i];
-                    var h = l.getAttribute("href") || "";
-                    var url = h.startsWith("http") ? h.split("?")[0] : "https://www.linkedin.com" + h.split("?")[0];
-                    if (!url || seen[url] || url.indexOf("/in/") < 0) continue;
-                    seen[url] = true;
-                    var raw = l.innerText ? l.innerText.trim() : "";
-                    var name = raw.split("\\n")[0].split(" · ")[0].split("·")[0].trim();
-                    if (name.length < 2 || name === "LinkedIn Member") continue;
-                    // Исключаем навигационные ссылки
-                    if (name.toLowerCase().indexOf("premium") >= 0) continue;
-                    results.push({name: name, url: url});
-                    if (results.length >= 3) break;
-                }
-                return results;
-            })()
-        """)
-        recruiters = found or []
+        res = page.evaluate(_HIRING_TEAM_JS, "extract")
+        recruiters = [dict(p, name=clean_full_name(p["name"]) or p["name"])
+                      for p in res.get("people", [])]
 
     except PlaywrightTimeout:
         print(f"   ⚠️ Таймаут: {job.get('title','?')}")
