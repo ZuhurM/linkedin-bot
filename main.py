@@ -16,7 +16,8 @@ from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              is_blocked)
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
-                    get_connects_last_week, print_summary)
+                    get_connects_last_week, print_summary, get_final_failure_urls,
+                    load_jobs_state, mark_job, skip_job_reason)
 
 
 def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> int:
@@ -143,8 +144,13 @@ def main():
 
     messaged_urls = get_messaged_urls()
     pending_urls = get_pending_connect_urls()
-    sent_urls = messaged_urls | pending_urls
-    print(f"📋 Написано сообщений: {len(messaged_urls)} | ожидают принятия connect: {len(pending_urls)}\n")
+    final_failed = get_final_failure_urls()
+    # Не трогаем в этом прогоне: написанных, ждущих принятия и тех, у кого
+    # последняя попытка упёрлась в окончательную причину (нет ссылки
+    # приглашения и т.п.) — иначе они съедают слот в каждом прогоне.
+    sent_urls = messaged_urls | pending_urls | final_failed
+    print(f"📋 Написано сообщений: {len(messaged_urls)} | ожидают принятия connect: "
+          f"{len(pending_urls)} | не трогаем (окончательный отказ): {len(final_failed)}\n")
 
     with sync_playwright() as playwright:
         browser, context = get_browser_context(playwright)
@@ -189,18 +195,44 @@ def main():
             print("=" * 55)
             return
 
-        # Сбор вакансий
+        # Сбор вакансий. Берём глубже 15 свежайших: отработанные отсеются
+        # ниже, и без запаса после пары дней бот оставался без новых людей.
         print("\n🔍 Собираю вакансии...")
-        all_jobs = collect_all_jobs(page, max_per_query=15)
+        all_jobs = collect_all_jobs(page, max_per_query=40)
         if not all_jobs:
             print("❌ Вакансии не найдены.")
             browser.close()
             return
 
-        # Ранжирование
+        # Сначала отсев, потом ранжирование: незачем ранжировать чужие
+        # направления и вакансии, по которым уже всё сделано.
+        off_direction = [j for j in all_jobs if not matches_direction(j["title"])]
+        jobs = [j for j in all_jobs if matches_direction(j["title"])]
+        if off_direction:
+            print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
+                  f"(например: {off_direction[0]['title'][:44]})")
+
+        jobs_state = load_jobs_state()
+        skipped, fresh_jobs = {}, []
+        for j in jobs:
+            why = skip_job_reason(j["url"], jobs_state)
+            if why:
+                skipped[why] = skipped.get(why, 0) + 1
+            else:
+                fresh_jobs.append(j)
+        for why, n in skipped.items():
+            print(f"⏭  Пропускаю вакансии ({why}): {n}")
+        if not fresh_jobs:
+            print("✋ Новых вакансий по направлению нет — все уже отработаны.")
+            browser.close()
+            print("\n" + "=" * 55)
+            print_summary()
+            print("=" * 55)
+            return
+
         print("\n🤖 Оцениваю релевантность через Claude...")
-        ranked_jobs = score_job_relevance(all_jobs)
-        print(f"✅ Топ вакансий для обработки: {len(ranked_jobs)}")
+        ranked_jobs = score_job_relevance(fresh_jobs)
+        print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
 
         messages_sent = 0   # доставленные сообщения — против дневного лимита
         actions = 0         # любые обращения — против предохранителя прогона
@@ -208,12 +240,69 @@ def main():
         def budget_left():
             return messages_sent < messages_left and actions < MAX_ACTIONS_PER_RUN
 
-        off_direction = [j for j in ranked_jobs if not matches_direction(j["title"])]
-        ranked_jobs = [j for j in ranked_jobs if matches_direction(j["title"])]
-        if off_direction:
-            print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
-                  f"(например: {off_direction[0]['title'][:44]})")
-        print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
+        def contact(job: dict, person: dict) -> None:
+            """Одно обращение к человеку по вакансии: письмо или приглашение.
+
+            person["contact_type"]: "recruiter" — со страницы вакансии,
+            "hr" / "referral" — найден поиском по компании. Раньше это были
+            два одинаковых цикла по 60 строк, и каждую защиту приходилось
+            вставлять дважды.
+            """
+            nonlocal messages_sent, actions, connects_left
+            kind = person.get("contact_type", "referral")
+            label = f" ({person.get('role', '')}) [{kind}]" if kind != "recruiter" else ""
+            print(f"\n   → {person['name']}{label}")
+
+            if already_in_conversations(person["name"], known_convos):
+                print("   ⏭️  Уже есть переписка — пропускаю")
+                sent_urls.add(person["url"])
+                return
+
+            # Всегда готовим ПОЛНОЕ письмо: записок к connect не прикладываем,
+            # текст уходит отдельно — сразу или после принятия запроса.
+            print("   💬 Генерирую сообщение...")
+            try:
+                if kind == "recruiter":
+                    message = generate_message(
+                        job_title=job["title"], company=job["company"],
+                        recruiter_name=person["name"],
+                        job_description=job.get("description", ""),
+                        contact_role=person.get("role", ""), job_url=job["url"])
+                else:
+                    message = generate_referral_message(
+                        contact_name=person["name"], company=job["company"],
+                        job_url=job["url"], job_title=job.get("title", ""),
+                        job_description=job.get("description", ""),
+                        contact_role=person.get("role", ""), contact_type=kind)
+            except Exception as e:
+                print(f"   ❌ Ошибка генерации: {e}")
+                return
+
+            print(f"   📝 сообщение ({len(message)} симв.): {message[:70]}...")
+            print("   📨 Отправляю...")
+            result = send_connection_request(page, person["url"], message,
+                                             allow_connect=connects_left > 0)
+            actions += 1
+            if result["success"]:
+                if result.get("action") == "message":
+                    messages_sent += 1
+                elif result.get("action") == "connect":
+                    connects_left -= 1
+                # sent_urls — «не трогаем дальше в этом прогоне»: и написанные,
+                # и те, кому ушёл connect (писать им можно будет только после
+                # принятия). Разделение «написан» / «ждёт» — в logger.py.
+                sent_urls.add(person["url"])
+                print(f"   ✅ {result['reason']}")
+            else:
+                print(f"   ❌ {result['reason']}")
+
+            write_log(dict(job, recruiter_name=person["name"], recruiter_url=person["url"]),
+                      message, result["success"], result["reason"], result.get("action", ""))
+
+            if budget_left():
+                delay = random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS)
+                print(f"   ⏳ Пауза {delay//60} мин {delay%60} сек...")
+                time.sleep(delay)
 
         for job in ranked_jobs:
             if not budget_left():
@@ -224,151 +313,38 @@ def main():
             print(f"\n📋 {job['title']} — {job['company']}")
             print("   📄 Загружаю вакансию и ищу рекрутеров...")
 
-            recruiters = get_recruiters_from_job(page, job)
-
-            if not recruiters:
+            people = [dict(r, contact_type="recruiter")
+                      for r in get_recruiters_from_job(page, job)]
+            if not people:
                 print("   ⏭️  Рекрутеров на странице нет — ищу HR в компании...")
-                company_contacts = find_company_contacts(page, job)
-                if not company_contacts:
-                    print("   ⏭️  HR в компании не найден — пропускаю")
-                    continue
-                # Фильтруем уже написанных
-                company_contacts = [c for c in company_contacts
-                                    if c["url"] not in sent_urls and not is_blocked(c["url"])]
-                if not company_contacts:
-                    print("   ⏭️  Всем найденным HR уже писали — пропускаю")
+                people = find_company_contacts(page, job)
+                if not people:
+                    print("   ⏭️  HR в компании не найден — вернусь через неделю")
+                    mark_job(job["url"], "no_contacts", job["title"], job["company"])
                     continue
 
-                print(f"   👥 HR найдено: {len(company_contacts)}")
-
-                for contact in company_contacts:
-                    if not budget_left():
-                        break
-
-                    print(f"\n   → {contact['name']} ({contact.get('role','')}) [{contact.get('contact_type','')}]")
-
-                    if already_in_conversations(contact["name"], known_convos):
-                        print(f"   ⏭️  Уже есть переписка — пропускаю")
-                        sent_urls.add(contact["url"])
-                        continue
-
-                    # Для всех компанийских контактов — реферальное сообщение
-                    try:
-                        message = generate_referral_message(
-                            contact_name=contact["name"],
-                            company=job["company"],
-                            job_url=job["url"],
-                            job_title=job.get("title", ""),
-                            job_description=job.get("description", ""),
-                            contact_role=contact.get("role", ""),
-                            contact_type=contact.get("contact_type", "referral"),
-                        )
-                    except Exception as e:
-                        print(f"   ❌ Ошибка генерации: {e}")
-                        continue
-
-
-                    print(f"   📝 сообщение ({len(message)} симв.): {message[:70]}...")
-                    print(f"   📨 Отправляю...")
-
-                    result = send_connection_request(page, contact["url"], message,
-                                                    allow_connect=connects_left > 0)
-                    actions += 1
-                    if result["success"]:
-                        if result.get("action") == "message":
-                            messages_sent += 1
-                        elif result.get("action") == "connect":
-                            connects_left -= 1
-
-                    job_for_log = dict(job)
-                    job_for_log["recruiter_name"] = contact["name"]
-                    job_for_log["recruiter_url"] = contact["url"]
-                    write_log(job_for_log, message, result["success"], result["reason"], result.get("action", ""))
-                    if result["success"]:
-                        # sent_urls — «не трогаем дальше в этом прогоне»: и
-                        # написанные, и те, кому ушёл connect (писать им можно
-                        # будет только после принятия). Разделение на
-                        # «написан» / «ждёт принятия» — в logger.py.
-                        sent_urls.add(contact["url"])
-                        print(f"   ✅ {result['reason']}")
-                    else:
-                        print(f"   ❌ {result['reason']}")
-
-                    if budget_left():
-                        delay = random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS)
-                        print(f"   ⏳ Пауза {delay//60} мин {delay%60} сек...")
-                        time.sleep(delay)
-
-                continue  # переходим к следующей вакансии
-
-            # Фильтруем уже написанных
-            new_recruiters = [r for r in recruiters
-                              if r["url"] not in sent_urls and not is_blocked(r["url"])]
-            if not new_recruiters:
-                print(f"   ⏭️  Всем {len(recruiters)} рекрутерам уже писали — пропускаю")
+            fresh = [p for p in people
+                     if p["url"] not in sent_urls and not is_blocked(p["url"])]
+            print(f"   👥 Найдено людей: {len(people)}, новых: {len(fresh)}")
+            if not fresh:
+                print("   ⏭️  Всем уже писали — вакансия отработана")
+                mark_job(job["url"], "done", job["title"], job["company"])
                 continue
 
-            print(f"   👥 Найдено рекрутеров: {len(recruiters)}, новых: {len(new_recruiters)}")
-
-            for recruiter in new_recruiters:
+            cut_by_budget = False
+            for person in fresh:
                 if not budget_left():
+                    cut_by_budget = True
                     break
+                contact(job, person)
 
-                print(f"\n   → {recruiter['name']}")
-                if already_in_conversations(recruiter["name"], known_convos):
-                    print(f"   ⏭️  Уже есть переписка — пропускаю")
-                    sent_urls.add(recruiter["url"])
-                    continue
-
-                # Всегда готовим ПОЛНОЕ письмо. Раньше при кнопке Connect
-                # генерировался 200-символьный огрызок под записку, и если
-                # ветка письма всё-таки срабатывала, человек получал его
-                # вместо нормального текста. Записки к connect мы больше не
-                # прикладываем, так что короткий вариант не нужен.
-                print("   💬 Генерирую сообщение...")
-
-                try:
-                    message = generate_message(
-                        job_title=job["title"],
-                        company=job["company"],
-                        recruiter_name=recruiter["name"],
-                        job_description=job.get("description", ""),
-                        contact_role=recruiter.get("role", ""),
-                        job_url=job["url"],
-                    )
-                except Exception as e:
-                    print(f"   ❌ Ошибка генерации: {e}")
-                    continue
-
-
-                print(f"   📝 сообщение ({len(message)} симв.): {message[:70]}...")
-                print(f"   📨 Отправляю...")
-
-                result = send_connection_request(page, recruiter["url"], message,
-                                                allow_connect=connects_left > 0)
-                actions += 1
-                if result["success"]:
-                    if result.get("action") == "message":
-                        messages_sent += 1
-                    elif result.get("action") == "connect":
-                        connects_left -= 1
-
-                # Логируем с именем рекрутера
-                job_for_log = dict(job)
-                job_for_log["recruiter_name"] = recruiter["name"]
-                job_for_log["recruiter_url"] = recruiter["url"]
-                write_log(job_for_log, message, result["success"], result["reason"], result.get("action", ""))
-                if result["success"]:
-                    sent_urls.add(recruiter["url"])
-                    print(f"   ✅ {result['reason']}")
-                else:
-                    print(f"   ❌ {result['reason']}")
-
-                # Пауза между отправками
-                if budget_left():
-                    delay = random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS)
-                    print(f"   ⏳ Пауза {delay//60} мин {delay%60} сек...")
-                    time.sleep(delay)
+            # done  — все найденные обойдены, возвращаться незачем;
+            # open  — прервались по бюджету, остались новые люди;
+            # retry — обошли всех, но часть с ошибками: лог решит, какие из
+            #         них окончательные, остальным положена ещё попытка.
+            remaining = [p for p in fresh if p["url"] not in sent_urls]
+            status = "done" if not remaining else ("open" if cut_by_budget else "retry")
+            mark_job(job["url"], status, job["title"], job["company"])
 
         browser.close()
 

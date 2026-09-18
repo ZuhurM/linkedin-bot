@@ -1,7 +1,25 @@
 import csv
+import json
 import os
 from datetime import datetime
+from pathlib import Path
 from config import LOG_FILE
+
+# Память о вакансиях: какие уже отработаны, к каким вернуться. Без неё бот
+# каждый день заново открывал одни и те же 15 свежайших вакансий — одна в
+# логе открывалась в 5 разных дней — и упирался в «всем уже писали».
+JOBS_STATE_FILE = str(Path(LOG_FILE).with_name("jobs_state.json"))
+
+# Причины отказа, после которых повторять обращение бессмысленно: они про
+# сам профиль, а не про сбой. Таймауты и «фрейм не найден» сюда не входят —
+# им положена ещё одна попытка.
+FINAL_FAILURE_MARKERS = (
+    "нет своей ссылки",        # у профиля нет ссылки приглашения / переписки
+    "не пишу",                 # do_not_contact, нет URN адресата
+    "требует Premium",
+    "не для адресата",         # окно приглашения открылось на другого
+    "заблокировал кнопку",     # LinkedIn просит email адресата
+)
 
 HEADERS = ["date", "time", "company", "job_title", "job_url", "location", "recruiter",
            "recruiter_url", "action", "message_delivered", "message", "status", "reason"]
@@ -184,6 +202,66 @@ def get_connects_last_week() -> int:
             if row.get("status", "").startswith("🤝"):
                 count += 1
     return count
+
+def get_final_failure_urls() -> set:
+    """Контакты, у которых ПОСЛЕДНЯЯ попытка упёрлась в окончательную причину.
+
+    Их незачем трогать снова: профиль без ссылки приглашения таким и
+    останется, а каждая повторная попытка съедала слот прогона (11.09 так
+    ушло два слота из 15 на одних и тех же людей).
+    """
+    if not os.path.exists(LOG_FILE):
+        return set()
+    last = {}
+    with open(LOG_FILE, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            url = row.get("recruiter_url", "")
+            if url and url != "—":
+                last[url] = (row.get("status", ""), row.get("reason", "") or "")
+    return {url for url, (status, reason) in last.items()
+            if status.startswith("❌") and any(m in reason for m in FINAL_FAILURE_MARKERS)}
+
+
+def load_jobs_state() -> dict:
+    """{job_url: {status, updated, title, company}}."""
+    try:
+        with open(JOBS_STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def mark_job(url: str, status: str, title: str = "", company: str = ""):
+    """Запоминает исход по вакансии.
+
+    done        — все найденные люди обойдены, возвращаться незачем;
+    no_contacts — ни hiring team, ни людей в компании; повтор через 7 дней;
+    open        — прервались по бюджету, остались новые люди;
+    retry       — все обойдены, но часть с неокончательными ошибками.
+    """
+    state = load_jobs_state()
+    state[url] = {"status": status, "updated": datetime.now().strftime("%Y-%m-%d"),
+                  "title": title, "company": company}
+    with open(JOBS_STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=1)
+
+
+def skip_job_reason(url: str, state: dict) -> str:
+    """Почему вакансию можно не открывать; '' — открывать."""
+    rec = state.get(url)
+    if not rec:
+        return ""
+    if rec.get("status") == "done":
+        return "уже отработаны"
+    if rec.get("status") == "no_contacts":
+        try:
+            age = (datetime.now() - datetime.strptime(rec["updated"], "%Y-%m-%d")).days
+        except (KeyError, ValueError):
+            age = 999
+        if age < 7:
+            return "без контактов, повтор через 7 дней"
+    return ""
+
 
 def get_closed_urls() -> set:
     """Контакты, снятые с очереди вручную.
