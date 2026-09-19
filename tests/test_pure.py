@@ -204,9 +204,12 @@ class LogAndState(unittest.TestCase):
         logger.write_log(dict(job, recruiter_name="P Two", recruiter_url="https://www.linkedin.com/in/p2/"),
                          "m", True, "sent", "message")
         logger.write_log(dict(job, recruiter_name="P Three", recruiter_url="https://www.linkedin.com/in/p3/"),
-                         "m", False, "У профиля нет своей ссылки приглашения — connect не отправляю", "")
+                         "m", False, "Нет ссылки приглашения ни на профиле, ни в меню More — connect не отправляю", "")
         logger.write_log(dict(job, recruiter_name="P Four", recruiter_url="https://www.linkedin.com/in/p4/"),
                          "m", False, "Page.goto: Timeout 20000ms exceeded", "")
+        # старая формулировка до правки с меню More — НЕ окончательная
+        logger.write_log(dict(job, recruiter_name="P Five", recruiter_url="https://www.linkedin.com/in/p5/"),
+                         "m", False, "У профиля нет своей ссылки приглашения — connect не отправляю", "")
         self.assertEqual(logger.get_today_count(), 1)
         self.assertEqual(logger.get_messaged_urls(), {"https://www.linkedin.com/in/p2/"})
         self.assertEqual(logger.get_pending_connect_urls(), {"https://www.linkedin.com/in/p1/"})

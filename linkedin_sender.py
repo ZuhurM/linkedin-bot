@@ -632,44 +632,20 @@ def _slug_of(url: str) -> str:
     return (m.group(1) if m else "").lower()
 
 
-_HAS_EDITOR_JS = "!!document.querySelector('[contenteditable=\"true\"], textarea')"
+def _wait_composer(page: Page, wait_s: float = 10.0) -> bool:
+    """Появилось ли поле ввода письма (в любом фрейме) за wait_s секунд.
 
-_PAYWALL_TEXT_JS = """
-    (function(){
-        // Только основной контент: в шапке у аккаунта висит "Retry Premium
-        // free trial", и поиск по всей странице ловил его как заглушку.
-        var scope = document.querySelector('main') || document.body;
-        var t = (scope.innerText || '');
-        return /message [^\\n]{0,80}with Premium|Premium[^\\n]{0,60}to message|Unlock [^\\n]{0,60}Premium|InMail credit/i.test(t);
-    })()
-"""
-
-
-def _premium_paywall(page: Page, wait_s: float = 6.0) -> bool:
-    """LinkedIn показал заглушку «напиши через Premium» вместо поля ввода.
-
-    Главная причина, по которой письма не уходят: писать не-контактам без
-    Premium нельзя. Раньше это выглядело как «Фрейм чата не найден» и бот
-    тратил попытки на ожидание и повторы — хотя ждать нечего, поля ввода на
-    странице нет вовсе. Распознаём явно и сразу уходим на connect.
-
-    Поле ввода появляется не сразу, поэтому сначала ждём его до wait_s:
-    решение «Premium» на ещё не отрисованной странице лишало письма того,
-    кому писать можно.
+    Нет поля — LinkedIn не даёт писать этому человеку (не контакт, нет
+    Premium). Раньше это пытались распознать по тексту "Premium"/"InMail",
+    но на странице переписки там только панель фильтров мессенджера
+    ("Jobs Unread Connections InMail Starred"): широкая проверка
+    срабатывала почти всегда, суженная — никогда, и бот ~35 с ждал фрейм,
+    которого не будет. Наличие самого поля ввода надёжнее любого текста.
     """
     deadline = time.time() + wait_s
     while True:
-        try:
-            for frame in page.frames:
-                try:
-                    if frame.evaluate(_HAS_EDITOR_JS):
-                        return False
-                except Exception:
-                    continue
-            if page.evaluate(_PAYWALL_TEXT_JS):
-                return True
-        except Exception:
-            return False
+        if get_msg_frame(page):
+            return True
         if time.time() > deadline:
             return False
         time.sleep(0.8)
@@ -849,9 +825,12 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
                         "reason": f"Переход к переписке не удался: {str(e)[:80]}"}
             human_delay(2.5, 3.5)
             dismiss_popups(page)
-            if _premium_paywall(page):
+            # Нет поля ввода — писать нельзя (не контакт); ждать дальше
+            # бессмысленно, уходим на приглашение (см. _wait_composer).
+            if not _wait_composer(page, wait_s=10):
                 return {"success": False,
-                        "reason": "LinkedIn требует Premium для письма этому человеку"}
+                        "reason": "На странице переписки нет поля ввода — "
+                                  "LinkedIn не даёт писать не-контакту"}
             return None
 
         failed = open_thread()
@@ -1135,13 +1114,58 @@ def _profile_owner_name(page: Page) -> str:
         return ""
 
 
+# Кнопка More в шапке владельца: видимая кнопка "More" в main, ближайшая по
+# вертикали к имени. Кнопки шапки стоят в 150–200 px от имени; дальше идут
+# посты и сайдбар — их меню нам не нужны.
+_OWNER_MORE_JS = """
+    () => {
+        var main = document.querySelector('main');
+        var head = main && main.querySelector('h1, h2');
+        if (!head) return null;
+        var hy = head.getBoundingClientRect().y;
+        var best = null, bestD = 1e9;
+        main.querySelectorAll('button, [role="button"]').forEach(function(b){
+            var l = (b.getAttribute('aria-label') || '').trim();
+            var t = (b.innerText || '').trim();
+            if (!(/^more\\b/i.test(l) || /^more$/i.test(t))) return;
+            var r = b.getBoundingClientRect();
+            if (!r.width || !r.height) return;
+            var d = Math.abs(r.y - hy);
+            if (d < bestD) { bestD = d; best = b; }
+        });
+        return bestD <= 450 ? best : null;
+    }
+"""
+
+
+def _open_owner_more_menu(page: Page) -> bool:
+    """Открывает меню More в шапке владельца профиля. True — меню открыто.
+
+    Само по себе ничего не отправляет: дальше ссылку приглашения всё равно
+    ищет и сверяет _invite_url. Даже если откроется чужое меню, ссылка с
+    чужим vanityName будет отброшена.
+    """
+    try:
+        btn = page.evaluate_handle(_OWNER_MORE_JS).as_element()
+        if not btn:
+            return False
+        btn.scroll_into_view_if_needed()
+        human_delay(0.4, 0.7)
+        btn.click(timeout=5000)
+        human_delay(1.5, 2.2)
+        return True
+    except Exception:
+        return False
+
+
 def send_via_connect(page: Page, message: str = None, profile_url: str = None) -> dict:
     """Отправляет запрос в контакты БЕЗ записки.
 
     Единственный путь — прямая ссылка приглашения владельца профиля (клик
-    по кнопке Connect не срабатывает, см. _invite_url). Если своей ссылки у
-    профиля нет, не приглашаем никого: все остальные кнопки Connect на
-    странице принадлежат посторонним из сайдбара.
+    по кнопке Connect не срабатывает, см. _invite_url): с профиля, а если её
+    там нет — из меню More владельца. Если своей ссылки нет и там, не
+    приглашаем никого: все остальные кнопки Connect на странице принадлежат
+    посторонним из сайдбара.
 
     Записку не прикладываем осознанно: сообщение отправляется отдельно,
     после того как человек примет запрос (см. follow_up_accepted).
@@ -1159,15 +1183,25 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
         owner = _profile_owner_name(page)
 
         invite = _invite_url(page, profile_url)
+        if not invite and _open_owner_more_menu(page):
+            # У профилей с кнопками Follow + Message пункт Connect живёт в
+            # меню More: пока меню закрыто, ссылки нет в разметке. 18.09 так
+            # остались без приглашения шестеро, пятеро из них 2nd-degree.
+            # По пункту Connect НЕ кликаем — берём ссылку и сверяем её
+            # vanityName с владельцем, как и без меню.
+            #
+            # Старый путь через '...' искал кнопки по всей странице
+            # (button[aria-label*="More"], span:has-text("Connect")) и
+            # хватал Connect соседа из сайдбара — 11.09 так ушло приглашение
+            # Nadia Sultana вместо Muhsen Ahmed. Здесь чужое меню ничего не
+            # даст: ссылка с чужим vanityName отбрасывается.
+            invite = _invite_url(page, profile_url)
+            if not invite:
+                page.keyboard.press("Escape")
         if not invite:
-            # Запасной путь через меню '...' убран. Его селекторы искали по
-            # всей странице — button[aria-label*="More"] и
-            # span:has-text("Connect") — и хватали кнопку Connect соседа из
-            # сайдбара. 11.09 так ушло приглашение Nadia Sultana, когда бот
-            # добавлял Muhsen Ahmed. Перебор кнопок "Invite ... to connect"
-            # убран раньше по той же причине.
             return {"success": False,
-                    "reason": "У профиля нет своей ссылки приглашения — connect не отправляю"}
+                    "reason": "Нет ссылки приглашения ни на профиле, ни в меню More "
+                              "— connect не отправляю"}
 
         print(f"   🔗 Открываю окно приглашения по прямой ссылке")
         page.goto(invite, wait_until="domcontentloaded", timeout=20000)
