@@ -7,9 +7,14 @@ from datetime import datetime
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+import config as _cfg
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
                     MAX_CONNECTS_PER_WEEK, matches_direction)
+
+# Сколько неудач подряд считаем поломкой. Настройка появилась позже config.py
+# у пользователя, поэтому со значением по умолчанию.
+MAX_FAIL_STREAK = getattr(_cfg, "MAX_FAIL_STREAK", 5)
 from linkedin_search import (get_browser_context, login, load_cookies, save_cookies,
                              is_logged_in, collect_all_jobs, get_recruiters_from_job,
                              find_company_contacts)
@@ -315,11 +320,14 @@ def main():
         print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
 
         messages_sent = 0               # доставленные сообщения — против дневного лимита
-        actions = follow_up_tries       # любые обращения — против предохранителя прогона;
+        actions = follow_up_tries       # любые обращения — против потолка прогона;
                                         # дожим тоже обращения, раньше он не считался
+        fail_streak = 0                 # неудачи подряд — признак поломки
 
         def budget_left():
-            return messages_sent < messages_left and actions < MAX_ACTIONS_PER_RUN
+            return (messages_sent < messages_left
+                    and actions < MAX_ACTIONS_PER_RUN
+                    and fail_streak < MAX_FAIL_STREAK)
 
         def contact(job: dict, person: dict) -> None:
             """Одно обращение к человеку по вакансии: письмо или приглашение.
@@ -329,7 +337,7 @@ def main():
             два одинаковых цикла по 60 строк, и каждую защиту приходилось
             вставлять дважды.
             """
-            nonlocal messages_sent, actions, connects_left
+            nonlocal messages_sent, actions, connects_left, fail_streak
             kind = person.get("contact_type", "referral")
             label = f" ({person.get('role', '')}) [{kind}]" if kind != "recruiter" else ""
             print(f"\n   → {person['name']}{label}")
@@ -373,8 +381,10 @@ def main():
                 # и те, кому ушёл connect (писать им можно будет только после
                 # принятия). Разделение «написан» / «ждёт» — в logger.py.
                 sent_urls.add(person["url"])
+                fail_streak = 0
                 print(f"   ✅ {result['reason']}")
             else:
+                fail_streak += 1
                 print(f"   ❌ {result['reason']}")
 
             write_log(dict(job, recruiter_name=person["name"], recruiter_url=person["url"],
@@ -388,8 +398,12 @@ def main():
 
         for job in ranked_jobs:
             if not budget_left():
-                print(f"\n✅ Бюджет прогона исчерпан: сообщений {messages_sent}/"
-                      f"{messages_left}, обращений {actions}/{MAX_ACTIONS_PER_RUN}")
+                if fail_streak >= MAX_FAIL_STREAK:
+                    print(f"\n🛑 {fail_streak} неудач подряд — похоже, что-то сломалось. "
+                          f"Останавливаюсь, чтобы не ходить по живым профилям вслепую.")
+                else:
+                    print(f"\n✅ Бюджет прогона исчерпан: сообщений {messages_sent}/"
+                          f"{messages_left}, обращений {actions}/{MAX_ACTIONS_PER_RUN}")
                 break
 
             print(f"\n📋 {job['title']} — {job['company']}")
