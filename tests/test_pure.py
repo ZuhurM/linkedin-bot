@@ -155,6 +155,15 @@ class Direction(unittest.TestCase):
         self.assertFalse(matches_direction("Product Manager (analytics)"))
         self.assertFalse(matches_direction("Data Engineer"))
 
+    def test_remote(self):
+        from main import is_remote
+        self.assertTrue(is_remote({"location": "Dubai, Dubai, United Arab Emirates (Remote)"}))
+        self.assertTrue(is_remote({"location": "EMEA (Remote)"}))
+        self.assertFalse(is_remote({"location": "Abu Dhabi, United Arab Emirates (Hybrid)"}))
+        self.assertFalse(is_remote({"location": "Dubai (On-site)"}))
+        self.assertFalse(is_remote({"location": ""}))
+        self.assertFalse(is_remote({}))
+
     def test_peers(self):
         self.assertFalse(is_peer_level("Head of Engineering at X"))
         self.assertTrue(is_peer_level("Business Analyst at X"))

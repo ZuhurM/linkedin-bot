@@ -76,7 +76,13 @@ SEARCH_QUERIES = [
 
 SEARCH_LOCATIONS = [
     "Dubai",
+    "Abu Dhabi",
+    # поиск по всей стране ("United Arab Emirates") новых вакансий не даёт:
+    # его первые результаты совпадают с Дубаем и Абу-Даби
 ]
+
+# Не брать вакансии с пометкой "(Remote)" в карточке. Hybrid/On-site остаются.
+EXCLUDE_REMOTE_JOBS = True
 
 
 # --- Направление ---

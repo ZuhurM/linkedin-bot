@@ -12,9 +12,19 @@ from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
                     MAX_CONNECTS_PER_WEEK, matches_direction)
 
-# Сколько неудач подряд считаем поломкой. Настройка появилась позже config.py
-# у пользователя, поэтому со значением по умолчанию.
+# Настройки, появившиеся позже config.py у пользователя, — со значением по
+# умолчанию, чтобы старый конфиг не ломал запуск.
 MAX_FAIL_STREAK = getattr(_cfg, "MAX_FAIL_STREAK", 5)
+EXCLUDE_REMOTE_JOBS = getattr(_cfg, "EXCLUDE_REMOTE_JOBS", False)
+
+
+def is_remote(job: dict) -> bool:
+    """Удалённая ли вакансия — по пометке в локации карточки.
+
+    Карточка пишет "Dubai, United Arab Emirates (Remote)" или "EMEA (Remote)".
+    Если локация не распарсилась, пометки нет — вакансию оставляем.
+    """
+    return "remote" in (job.get("location") or "").lower()
 from linkedin_search import (get_browser_context, login, load_cookies, save_cookies,
                              is_logged_in, collect_all_jobs, get_recruiters_from_job,
                              find_company_contacts)
@@ -296,6 +306,12 @@ def main():
         if off_direction:
             print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
                   f"(например: {off_direction[0]['title'][:44]})")
+        if EXCLUDE_REMOTE_JOBS:
+            remote = [j for j in jobs if is_remote(j)]
+            jobs = [j for j in jobs if not is_remote(j)]
+            if remote:
+                print(f"⏭  Отсеяно удалённых вакансий: {len(remote)} "
+                      f"(например: {remote[0]['location'][:40]})")
 
         jobs_state = load_jobs_state()
         skipped, fresh_jobs = {}, []
