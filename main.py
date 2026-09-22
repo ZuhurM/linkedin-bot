@@ -26,10 +26,10 @@ def is_remote(job: dict) -> bool:
     """
     return "remote" in (job.get("location") or "").lower()
 from linkedin_search import (get_browser_context, login, load_cookies, save_cookies,
-                             is_logged_in, collect_all_jobs, get_recruiters_from_job,
-                             find_company_contacts)
+                             is_logged_in, collect_all_jobs, load_job_page,
+                             hiring_team_from_page, find_company_contacts)
 from message_gen import (generate_message, generate_referral_message,
-                         generate_followup_message, score_job_relevance)
+                         generate_followup_message, score_job_relevance, assess_fit)
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              already_in_conversations, get_connection_degree,
                              send_via_message, dismiss_popups, human_delay,
@@ -37,7 +37,28 @@ from linkedin_sender import (send_connection_request, fetch_conversation_names,
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary, get_final_failure_urls,
-                    load_jobs_state, mark_job, skip_job_reason)
+                    load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit)
+
+
+def job_fit(page, job_url: str, title: str, company: str) -> dict:
+    """Вердикт assess_fit по вакансии: из памяти или свежей проверкой.
+
+    Нужен дожиму: человек мог принять приглашение по вакансии, отобранной
+    ещё до появления проверки соответствия, — прежде чем писать о ней,
+    убеждаемся, что опыта хватает.
+    """
+    if not job_url or job_url == "—":
+        return {"verdict": "unknown", "reason": "вакансия не записана"}
+    cached = get_job_fit(job_url)
+    if cached:
+        return cached
+    job = {"url": job_url, "title": title, "company": company}
+    if not load_job_page(page, job):
+        return {"verdict": "unknown", "reason": "страница вакансии не загрузилась"}
+    fit = assess_fit(title, company, job.get("description", ""))
+    if fit["verdict"] != "unknown":
+        set_job_fit(job_url, fit["verdict"], fit["reason"], title, company)
+    return fit
 
 
 def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tuple:
@@ -93,6 +114,24 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
             degree = get_connection_degree(page)
             if degree != "1st":
                 print(f"   ⏳ {rec['name'][:32]} — ещё не принял ({degree or 'статус не определён'})")
+                continue
+
+            # Вакансию могли отобрать до появления проверки соответствия.
+            # Писать о ней, когда опыта явно не хватает, — повторить историю
+            # с Luxoft (CAMS, 10+ лет): человек сам укажет, что резюме не то.
+            fit = job_fit(page, rec.get("job_url", ""), rec.get("job_title", ""),
+                          rec.get("company", ""))
+            if fit["verdict"] == "mismatch":
+                print(f"   🗄  {rec['name'][:32]} принял запрос, но по вакансии "
+                      f"«{rec.get('job_title', '')[:40]}» опыта явно не хватает "
+                      f"({fit['reason']}) — не пишу, снимаю с очереди")
+                write_log(
+                    {"company": rec.get("company", "—"), "title": rec.get("job_title", "—"),
+                     "url": rec.get("job_url", "—"), "location": "—",
+                     "recruiter_name": rec["name"], "recruiter_url": rec["url"],
+                     "contact_type": rec.get("contact_type", "")},
+                    "", True, f"Вакансия не по опыту: {fit['reason']}", "closed")
+                sent_urls.add(rec["url"])
                 continue
 
             print(f"   ✅ {rec['name'][:32]} принял запрос — отправляю сообщение")
@@ -423,10 +462,27 @@ def main():
                 break
 
             print(f"\n📋 {job['title']} — {job['company']}")
-            print("   📄 Загружаю вакансию и ищу рекрутеров...")
+            print("   📄 Загружаю вакансию...")
+            if not load_job_page(page, job):
+                print("   ⏭️  Страница вакансии не загрузилась — вернусь в следующий раз")
+                continue
 
-            people = [dict(r, contact_type="recruiter")
-                      for r in get_recruiters_from_job(page, job)]
+            # Сначала — хватает ли опыта, потом — поиск людей. Отклик туда,
+            # где опыта явно не хватает (10+ лет, узкая платформа, «только
+            # для граждан ОАЭ»), только портит впечатление: так вышло с
+            # Senior CAMS Business Analyst в Luxoft.
+            fit = get_job_fit(job["url"]) or assess_fit(
+                job["title"], job["company"], job.get("description", ""))
+            if fit["verdict"] != "unknown":
+                set_job_fit(job["url"], fit["verdict"], fit["reason"],
+                            job["title"], job["company"])
+            if fit["verdict"] == "mismatch":
+                print(f"   ⏭️  Опыта явно не хватает: {fit['reason']}")
+                continue
+            if fit["verdict"] == "stretch":
+                print(f"   ℹ️  С натяжкой: {fit['reason']}")
+
+            people = [dict(r, contact_type="recruiter") for r in hiring_team_from_page(page)]
             if not people:
                 print("   ⏭️  Рекрутеров на странице нет — ищу HR в компании...")
                 people = find_company_contacts(page, job)

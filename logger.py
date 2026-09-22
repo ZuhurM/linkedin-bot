@@ -78,6 +78,9 @@ def write_log(job: dict, message: str, status: bool, reason: str = "", action: s
     if action == "pending":
         # Ничего не отправляли: у человека уже висит наш прошлый запрос.
         human_status = "⏸ Ожидает принятия (запрос отправлен ранее)"
+    elif action == "closed":
+        # Снят с очереди: писать ему не будем (см. get_closed_urls).
+        human_status = "🗄 Закрыт (не пишем)"
     elif not status:
         human_status = "❌ Ошибка"
     elif delivered:
@@ -276,10 +279,40 @@ def mark_job(url: str, status: str, title: str = "", company: str = ""):
     retry       — все обойдены, но часть с неокончательными ошибками.
     """
     state = load_jobs_state()
-    state[url] = {"status": status, "updated": datetime.now().strftime("%Y-%m-%d"),
-                  "title": title, "company": company}
+    rec = state.get(url, {})
+    # поля проверки соответствия (fit) не трогаем — они от другой функции
+    rec.update({"status": status, "updated": datetime.now().strftime("%Y-%m-%d"),
+                "title": title or rec.get("title", ""),
+                "company": company or rec.get("company", "")})
+    state[url] = rec
+    _save_jobs_state(state)
+
+
+def _save_jobs_state(state: dict):
     with open(JOBS_STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=1)
+
+
+def set_job_fit(url: str, verdict: str, reason: str, title: str = "", company: str = ""):
+    """Запоминает вердикт assess_fit, чтобы не спрашивать модель повторно.
+
+    Хранится рядом со статусом вакансии, но отдельно от него: вакансия может
+    быть «done» по людям и одновременно «mismatch» по опыту.
+    """
+    state = load_jobs_state()
+    rec = state.get(url, {"status": "", "title": title, "company": company})
+    rec.update({"fit": verdict, "fit_reason": reason,
+                "fit_checked": datetime.now().strftime("%Y-%m-%d")})
+    state[url] = rec
+    _save_jobs_state(state)
+
+
+def get_job_fit(url: str):
+    """{"verdict", "reason"} из памяти вакансий или None, если не проверяли."""
+    rec = load_jobs_state().get(url) or {}
+    if rec.get("fit"):
+        return {"verdict": rec["fit"], "reason": rec.get("fit_reason", "")}
+    return None
 
 
 def skip_job_reason(url: str, state: dict) -> str:
@@ -287,6 +320,8 @@ def skip_job_reason(url: str, state: dict) -> str:
     rec = state.get(url)
     if not rec:
         return ""
+    if rec.get("fit") == "mismatch":
+        return "опыта явно не хватает"
     if rec.get("status") == "done":
         return "уже отработаны"
     if rec.get("status") == "no_contacts":

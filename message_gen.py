@@ -434,3 +434,99 @@ No explanation, just the array."""
         print(f"   ⚠️ Ошибка ранжирования: {e}")
 
     return jobs
+
+
+# Суждение о требованиях вакансии — не место для самой дешёвой модели:
+# ошибка в одну сторону тратит обращение впустую, в другую — теряет вакансию.
+FIT_MODEL = MESSAGE_MODEL
+
+
+def assess_fit(job_title: str, company: str, job_description: str) -> dict:
+    """Хватает ли кандидату опыта для вакансии — до любого обращения.
+
+    {"verdict": "fit" | "stretch" | "mismatch" | "unknown", "reason": str}
+
+    Зачем: 22.09 на отклик по Senior CAMS Business Analyst (Luxoft) коллега
+    ответил, что там требуют 10+ лет и опыт с выпуском карт и Hogan, которых
+    в резюме нет. Такие отклики только портят впечатление. Отсеиваем лишь
+    ЯВНОЕ несоответствие; «с натяжкой» — откликаемся.
+
+    Пустое описание или сбой API → "unknown": вакансию не отбрасываем.
+    """
+    # Описание целиком (до 6000): раздел требований обычно в конце.
+    desc = " ".join((job_description or "").split())[:6000]
+    if not desc:
+        return {"verdict": "unknown", "reason": "описание вакансии не загрузилось"}
+
+    prompt = f"""You screen a job posting for a candidate BEFORE any outreach. The goal is to
+avoid applying where the candidate CLEARLY lacks what the role requires: recruiters
+notice and reject such applications (one replied that a role needed 10+ years and
+card-issuing experience the CV does not show).
+
+CANDIDATE BACKGROUND (the only source of facts about the candidate):
+{MY_PITCH.strip()}
+
+VACANCY:
+- Title: {job_title or 'n/a'}
+- Company: {company or 'n/a'}
+- Description: {desc}
+
+Verdicts:
+- "mismatch" - ONLY if at least one HARD requirement is clearly not met:
+  * the required years of experience exceed the candidate's by 3 or more
+    (count the candidate's years from BACKGROUND);
+  * the requirements/qualifications EXPLICITLY demand experience with a specific
+    product, platform, tool or narrow domain, and BACKGROUND shows none (e.g.
+    "5+ years with Hogan / CAMS", "experience with a core-banking platform X",
+    "SAP FICO consultant", "hands-on production Python");
+  * a nationality, citizenship or residency condition the candidate does not meet
+    (BACKGROUND says the candidate is relocating, so "UAE Nationals only" or
+    "Emiratis only" is not met);
+  * a language that is not listed in BACKGROUND is required;
+  * a professional licence or certification is mandatory and absent from BACKGROUND.
+- "stretch" - noticeable gaps but none of the above: adjacent domain, a year or two
+  short, some missing tools.
+- "fit" - the core requirements are covered by BACKGROUND.
+
+Rules:
+- "preferred", "nice to have", "a plus", "ideally" are NOT hard requirements.
+- Do NOT infer required expertise from the responsibilities: a role that works on
+  lending products does not require prior credit-risk experience unless the
+  requirements say so.
+- If the description is vague about a requirement, do not assume it - choose "stretch".
+- Judge only against BACKGROUND; do not invent experience the candidate has or lacks.
+
+Return ONLY JSON:
+{{"verdict": "fit" | "stretch" | "mismatch", "reason": "<one short sentence in Russian naming the decisive requirement>"}}"""
+
+    try:
+        # Модель сначала отвечает блоком размышлений: при 400 токенах она до
+        # ответа не доходила, и вердикт терялся (Amazon «UAE National»
+        # вышел "unknown" — то есть прошёл бы фильтр).
+        resp = client.messages.create(
+            model=FIT_MODEL,
+            max_tokens=2000,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = next((b.text for b in resp.content if getattr(b, "text", None)), "")
+    except Exception as e:
+        print(f"   ⚠️ Проверка соответствия не удалась ({str(e)[:80]}) — не отсеиваю")
+        return {"verdict": "unknown", "reason": "проверка не удалась"}
+    return _parse_fit(text)
+
+
+def _parse_fit(text: str) -> dict:
+    """Ответ модели → {"verdict", "reason"}; всё непонятное — "unknown"."""
+    import json
+    m = re.search(r"\{.*\}", text or "", re.S)
+    try:
+        data = json.loads(m.group()) if m else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    verdict = str(data.get("verdict", "")).strip().lower()
+    if verdict not in ("fit", "stretch", "mismatch"):
+        verdict = "unknown"
+    reason = " ".join(str(data.get("reason", "")).split())[:200]
+    return {"verdict": verdict, "reason": reason}

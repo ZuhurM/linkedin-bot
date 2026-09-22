@@ -18,7 +18,7 @@ from linkedin_search import (
 )
 from message_gen import (
     generate_message, generate_referral_message, score_job_relevance,
-    first_name_of,
+    first_name_of, assess_fit,
 )
 from logger import get_messaged_urls, get_pending_connect_urls
 
@@ -80,6 +80,11 @@ def main():
             out(f"описание вакансии: {len(desc)} симв.")
             if desc:
                 out(f"начало: {' '.join(desc.split())[:180]}...")
+            fit = assess_fit(job["title"], job["company"], desc)
+            out(f"соответствие опыту: {fit['verdict']} — {fit['reason']}")
+            if fit["verdict"] == "mismatch":
+                out("→ бот эту вакансию пропустит")
+                continue
 
             if recruiters:
                 out(f"\nлюди из блока hiring team: {len(recruiters)}")

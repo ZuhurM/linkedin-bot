@@ -406,13 +406,46 @@ _HIRING_TEAM_JS = """
 
 
 def get_recruiters_from_job(page, job: dict) -> list:
-    """
-    Открывает страницу вакансии.
-    Возвращает людей из блока hiring team [{name, url, role}] — до 3.
+    """Открывает вакансию и возвращает людей из блока hiring team."""
+    if not load_job_page(page, job):
+        return []
+    return hiring_team_from_page(page)
+
+
+def hiring_team_from_page(page) -> list:
+    """Люди из блока hiring team на уже открытой странице вакансии — до 3.
+
     Если есть кнопка Show all внутри блока — кликает и берёт всех.
     Если блока или людей нет — возвращает [].
     """
-    recruiters = []
+    try:
+        # Людей берём ТОЛЬКО из блока "Meet the hiring team" / "People you
+        # can reach out to". Раньше брались первые три ссылки /in/ со всей
+        # страницы — а там и автор поста, и "похожие люди": письмо «вы
+        # рекрутер по этой вакансии» могло уйти постороннему.
+        res = page.evaluate(_HIRING_TEAM_JS, "show_all")
+        if not res.get("found"):
+            print("   ℹ️  Блока hiring team на странице нет")
+            return []
+        if res.get("clicked"):
+            print("   🖱️  Кликаю Show all...")
+            human_delay(2, 3)
+        res = page.evaluate(_HIRING_TEAM_JS, "extract")
+        return [dict(p, name=clean_full_name(p["name"]) or p["name"])
+                for p in res.get("people", [])]
+    except Exception as e:
+        print(f"   ⚠️ Ошибка: {e}")
+        return []
+
+
+def load_job_page(page, job: dict) -> bool:
+    """Открывает вакансию и заполняет job["description"] (и company, если её
+    не было). True — страница загрузилась.
+
+    Отдельно от сбора людей: между ними бот решает, стоит ли вообще
+    откликаться (см. assess_fit), и незачем искать людей по вакансии, где
+    опыта явно не хватает.
+    """
     try:
         page.goto(job["url"], wait_until="domcontentloaded", timeout=15000)
         human_delay(2, 3)
@@ -441,7 +474,10 @@ def get_recruiters_from_job(page, job: dict) -> list:
                     var idx = best.indexOf(markers[m]);
                     if (idx >= 0) { best = best.slice(idx + markers[m].length); break; }
                 }
-                return best.replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 3000);
+                // 6000, а не 3000: у длинных вакансий раздел требований стоит
+                // после обязанностей и в 3000 не помещался — проверка
+                // соответствия судила по одним обязанностям.
+                return best.replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000);
             })()
         """)
         company = page.evaluate("(function(){ var s=['.jobs-unified-top-card__company-name a','[class*=company-name] a','.topcard__org-name-link']; for(var i=0;i<s.length;i++){var e=document.querySelector(s[i]);if(e&&e.innerText.trim())return e.innerText.trim();} return null; })()")
@@ -449,28 +485,12 @@ def get_recruiters_from_job(page, job: dict) -> list:
             job["description"] = desc
         if company and (not job.get("company") or job["company"] == "—"):
             job["company"] = company
-
-        # Людей берём ТОЛЬКО из блока "Meet the hiring team" / "People you
-        # can reach out to". Раньше брались первые три ссылки /in/ со всей
-        # страницы — а там и автор поста, и "похожие люди": письмо «вы
-        # рекрутер по этой вакансии» могло уйти постороннему.
-        res = page.evaluate(_HIRING_TEAM_JS, "show_all")
-        if not res.get("found"):
-            print("   ℹ️  Блока hiring team на странице нет")
-            return []
-        if res.get("clicked"):
-            print("   🖱️  Кликаю Show all...")
-            human_delay(2, 3)
-        res = page.evaluate(_HIRING_TEAM_JS, "extract")
-        recruiters = [dict(p, name=clean_full_name(p["name"]) or p["name"])
-                      for p in res.get("people", [])]
-
+        return True
     except PlaywrightTimeout:
         print(f"   ⚠️ Таймаут: {job.get('title','?')}")
     except Exception as e:
         print(f"   ⚠️ Ошибка: {e}")
-
-    return recruiters
+    return False
 
 
 def _extract_people_from_search(page) -> list:

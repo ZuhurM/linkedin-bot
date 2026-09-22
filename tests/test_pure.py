@@ -241,6 +241,51 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/4/", st), "")
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/9/", st), "")
 
+    def test_fit_state(self):
+        url = "https://x/jobs/view/7/"
+        logger.mark_job(url, "done", "BA", "Acme")
+        logger.set_job_fit(url, "mismatch", "нужно 10+ лет", "BA", "Acme")
+        st = logger.load_jobs_state()
+        self.assertEqual(st[url]["status"], "done")          # статус не затёрт
+        self.assertEqual(logger.get_job_fit(url), {"verdict": "mismatch", "reason": "нужно 10+ лет"})
+        self.assertEqual(logger.skip_job_reason(url, st), "опыта явно не хватает")
+        logger.mark_job(url, "retry", "BA", "Acme")           # и обратно: fit не затёрт
+        self.assertEqual(logger.get_job_fit(url)["verdict"], "mismatch")
+        self.assertIsNone(logger.get_job_fit("https://x/jobs/view/404/"))
+        # проверенная и подходящая вакансия без статуса — открывать
+        logger.set_job_fit("https://x/jobs/view/8/", "fit", "ok")
+        self.assertEqual(logger.skip_job_reason("https://x/jobs/view/8/", logger.load_jobs_state()), "")
+
+    def test_closed_contact_leaves_queue(self):
+        logger.init_log()
+        job = {"company": "Luxoft", "title": "Senior CAMS BA", "url": "https://x/jobs/view/9/"}
+        person = dict(job, recruiter_name="L S", recruiter_url="https://www.linkedin.com/in/ls/")
+        logger.write_log(person, "m", True, "Pending", "connect")
+        self.assertIn("https://www.linkedin.com/in/ls/",
+                      {r["url"] for r in logger.get_pending_connect_records()})
+        logger.write_log(person, "", True, "Вакансия не по опыту", "closed")
+        self.assertIn("https://www.linkedin.com/in/ls/", logger.get_closed_urls())
+        self.assertNotIn("https://www.linkedin.com/in/ls/",
+                         {r["url"] for r in logger.get_pending_connect_records()})
+        self.assertEqual(logger.get_today_count(), 0)         # закрытие — не письмо
+
+
+class FitCheck(unittest.TestCase):
+    def test_parse(self):
+        from message_gen import _parse_fit
+        self.assertEqual(_parse_fit('{"verdict": "mismatch", "reason": "10+ лет"}'),
+                         {"verdict": "mismatch", "reason": "10+ лет"})
+        self.assertEqual(_parse_fit('Вот ответ:\n{"verdict": "Fit", "reason": "ок"}')["verdict"], "fit")
+        self.assertEqual(_parse_fit("не JSON")["verdict"], "unknown")
+        self.assertEqual(_parse_fit('{"verdict": "maybe"}')["verdict"], "unknown")
+        self.assertEqual(_parse_fit('[1, 2]')["verdict"], "unknown")
+        self.assertEqual(_parse_fit("")["verdict"], "unknown")
+
+    def test_empty_description_is_not_rejected(self):
+        # без описания модель не спрашиваем и вакансию не отбрасываем
+        from message_gen import assess_fit
+        self.assertEqual(assess_fit("BA", "Acme", "")["verdict"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
