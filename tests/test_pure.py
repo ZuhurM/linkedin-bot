@@ -256,6 +256,11 @@ class LogAndState(unittest.TestCase):
         logger.set_job_fit("https://x/jobs/view/8/", "fit", "ok")
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/8/", logger.load_jobs_state()), "")
 
+    def test_closed_vacancy_is_skipped(self):
+        url = "https://x/jobs/view/11/"
+        logger.mark_job(url, "closed", "BA - instashop", "talabat")
+        self.assertEqual(logger.skip_job_reason(url, logger.load_jobs_state()), "вакансия закрыта")
+
     def test_closed_contact_leaves_queue(self):
         logger.init_log()
         job = {"company": "Luxoft", "title": "Senior CAMS BA", "url": "https://x/jobs/view/9/"}

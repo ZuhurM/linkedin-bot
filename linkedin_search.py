@@ -438,6 +438,18 @@ def hiring_team_from_page(page) -> list:
         return []
 
 
+# Вакансия закрыта: LinkedIn пишет это в шапке («No longer accepting
+# applications»). Ищем только в <main> — боковая колонка с похожими
+# вакансиями к этой вакансии отношения не имеет.
+_JOB_CLOSED_JS = """
+    () => {
+        var scope = document.querySelector('main') || document.body;
+        var t = (scope.innerText || '').toLowerCase();
+        return /no longer accepting applications|this job is no longer available|applications are closed/.test(t);
+    }
+"""
+
+
 def load_job_page(page, job: dict) -> bool:
     """Открывает вакансию и заполняет job["description"] (и company, если её
     не было). True — страница загрузилась.
@@ -485,6 +497,7 @@ def load_job_page(page, job: dict) -> bool:
             job["description"] = desc
         if company and (not job.get("company") or job["company"] == "—"):
             job["company"] = company
+        job["closed"] = bool(page.evaluate(_JOB_CLOSED_JS))
         return True
     except PlaywrightTimeout:
         print(f"   ⚠️ Таймаут: {job.get('title','?')}")

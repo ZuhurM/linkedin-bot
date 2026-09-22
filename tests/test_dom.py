@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from playwright.sync_api import sync_playwright   # noqa: E402
 import linkedin_sender as ls                      # noqa: E402
+import linkedin_search as lsr                     # noqa: E402
 
 OWNER = "https://www.linkedin.com/in/jane-roe/"
 
@@ -91,6 +92,23 @@ class InviteLink(_Browser):
         self.page.set_content(PROFILE)
         self.page.evaluate("openMenu('john-doe')")
         self.assertEqual(ls._invite_url(self.page, OWNER), "")
+
+
+class JobClosed(_Browser):
+    def test_closed(self):
+        self.page.set_content("<main><h1>Business Analyst - instashop</h1>"
+                              "<span>No longer accepting applications</span></main>")
+        self.assertTrue(self.page.evaluate(lsr._JOB_CLOSED_JS))
+
+    def test_open(self):
+        self.page.set_content("<main><h1>Business Analyst</h1><button>Easy Apply</button></main>")
+        self.assertFalse(self.page.evaluate(lsr._JOB_CLOSED_JS))
+
+    def test_phrase_outside_main_is_ignored(self):
+        # закрыта похожая вакансия в боковой колонке, а не эта
+        self.page.set_content("<main><h1>Business Analyst</h1></main>"
+                              "<aside>Other job · No longer accepting applications</aside>")
+        self.assertFalse(self.page.evaluate(lsr._JOB_CLOSED_JS))
 
 
 class Composer(_Browser):

@@ -276,7 +276,8 @@ def mark_job(url: str, status: str, title: str = "", company: str = ""):
     done        — все найденные люди обойдены, возвращаться незачем;
     no_contacts — ни hiring team, ни людей в компании; повтор через 7 дней;
     open        — прервались по бюджету, остались новые люди;
-    retry       — все обойдены, но часть с неокончательными ошибками.
+    retry       — все обойдены, но часть с неокончательными ошибками;
+    closed      — вакансия больше не принимает отклики.
     """
     state = load_jobs_state()
     rec = state.get(url, {})
@@ -322,6 +323,8 @@ def skip_job_reason(url: str, state: dict) -> str:
         return ""
     if rec.get("fit") == "mismatch":
         return "опыта явно не хватает"
+    if rec.get("status") == "closed":
+        return "вакансия закрыта"
     if rec.get("status") == "done":
         return "уже отработаны"
     if rec.get("status") == "no_contacts":

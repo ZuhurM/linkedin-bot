@@ -80,6 +80,9 @@ def main():
             out(f"описание вакансии: {len(desc)} симв.")
             if desc:
                 out(f"начало: {' '.join(desc.split())[:180]}...")
+            if job.get("closed"):
+                out("→ вакансия закрыта (No longer accepting applications), бот её пропустит")
+                continue
             fit = assess_fit(job["title"], job["company"], desc)
             out(f"соответствие опыту: {fit['verdict']} — {fit['reason']}")
             if fit["verdict"] == "mismatch":

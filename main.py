@@ -40,25 +40,33 @@ from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit)
 
 
-def job_fit(page, job_url: str, title: str, company: str) -> dict:
-    """Вердикт assess_fit по вакансии: из памяти или свежей проверкой.
+def job_status(page, job_url: str, title: str, company: str) -> dict:
+    """Можно ли писать о вакансии при дожиме: {"closed", "verdict", "reason"}.
 
-    Нужен дожиму: человек мог принять приглашение по вакансии, отобранной
-    ещё до появления проверки соответствия, — прежде чем писать о ней,
-    убеждаемся, что опыта хватает.
+    Страницу открываем всегда, даже если вердикт по опыту уже в памяти:
+    между приглашением и его принятием проходят дни, и вакансия успевает
+    закрыться. Письмо о закрытой вакансии получатель откроет — и увидит
+    «No longer accepting applications».
+
+    Вердикт по опыту — из памяти или свежей проверкой: человек мог принять
+    приглашение по вакансии, отобранной ещё до проверки соответствия.
     """
     if not job_url or job_url == "—":
-        return {"verdict": "unknown", "reason": "вакансия не записана"}
-    cached = get_job_fit(job_url)
-    if cached:
-        return cached
+        return {"closed": False, "verdict": "unknown", "reason": "вакансия не записана"}
     job = {"url": job_url, "title": title, "company": company}
     if not load_job_page(page, job):
-        return {"verdict": "unknown", "reason": "страница вакансии не загрузилась"}
-    fit = assess_fit(title, company, job.get("description", ""))
-    if fit["verdict"] != "unknown":
-        set_job_fit(job_url, fit["verdict"], fit["reason"], title, company)
-    return fit
+        cached = get_job_fit(job_url) or {"verdict": "unknown",
+                                          "reason": "страница вакансии не загрузилась"}
+        return dict(cached, closed=False)
+    if job.get("closed"):
+        mark_job(job_url, "closed", title, company)
+        return {"closed": True, "verdict": "unknown", "reason": "вакансия закрыта"}
+    fit = get_job_fit(job_url)
+    if not fit:
+        fit = assess_fit(title, company, job.get("description", ""))
+        if fit["verdict"] != "unknown":
+            set_job_fit(job_url, fit["verdict"], fit["reason"], title, company)
+    return dict(fit, closed=False)
 
 
 def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tuple:
@@ -116,11 +124,17 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
                 print(f"   ⏳ {rec['name'][:32]} — ещё не принял ({degree or 'статус не определён'})")
                 continue
 
-            # Вакансию могли отобрать до появления проверки соответствия.
+            # Между приглашением и принятием проходят дни: вакансия могла
+            # закрыться, а могла быть отобрана ещё до проверки соответствия.
             # Писать о ней, когда опыта явно не хватает, — повторить историю
             # с Luxoft (CAMS, 10+ лет): человек сам укажет, что резюме не то.
-            fit = job_fit(page, rec.get("job_url", ""), rec.get("job_title", ""),
-                          rec.get("company", ""))
+            fit = job_status(page, rec.get("job_url", ""), rec.get("job_title", ""),
+                             rec.get("company", ""))
+            if fit["closed"]:
+                print(f"   ⏸  {rec['name'][:32]} принял запрос, но вакансия "
+                      f"«{rec.get('job_title', '')[:40]}» уже закрыта — письмо о ней "
+                      f"не пишу, оставляю в очереди")
+                continue
             if fit["verdict"] == "mismatch":
                 print(f"   🗄  {rec['name'][:32]} принял запрос, но по вакансии "
                       f"«{rec.get('job_title', '')[:40]}» опыта явно не хватает "
@@ -465,6 +479,12 @@ def main():
             print("   📄 Загружаю вакансию...")
             if not load_job_page(page, job):
                 print("   ⏭️  Страница вакансии не загрузилась — вернусь в следующий раз")
+                continue
+            # Писать людям по закрытой вакансии бессмысленно: получатель
+            # откроет ссылку и увидит «No longer accepting applications».
+            if job.get("closed"):
+                print("   ⏭️  Вакансия закрыта (No longer accepting applications) — пропускаю")
+                mark_job(job["url"], "closed", job["title"], job["company"])
                 continue
 
             # Сначала — хватает ли опыта, потом — поиск людей. Отклик туда,
