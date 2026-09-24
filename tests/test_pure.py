@@ -20,7 +20,8 @@ import logger                                   # noqa: E402
 import linkedin_sender as ls                    # noqa: E402
 import linkedin_search as lsr                   # noqa: E402
 from message_gen import clean_full_name, first_name_of   # noqa: E402
-from config import matches_direction, is_peer_level, matches_peer_profile   # noqa: E402
+from config import (matches_direction, is_peer_level, matches_peer_profile,   # noqa: E402
+                    is_below_level)
 
 
 class _FrameStub:
@@ -164,6 +165,16 @@ class Direction(unittest.TestCase):
         self.assertFalse(is_remote({"location": ""}))
         self.assertFalse(is_remote({}))
 
+    def test_below_level(self):
+        for title in ("Junior Business Analyst", "Business Analyst Intern (GBS)",
+                      "Graduate Analyst Programme", "BA Trainee", "Entry-level Analyst",
+                      "Jr. Business Analyst"):
+            self.assertTrue(is_below_level(title), title)
+        # "intern" внутри других слов не считается
+        for title in ("Business Analyst - International Markets", "Internal Audit Analyst",
+                      "Senior Business Analyst", "Business Analyst"):
+            self.assertFalse(is_below_level(title), title)
+
     def test_peers(self):
         self.assertFalse(is_peer_level("Head of Engineering at X"))
         self.assertTrue(is_peer_level("Business Analyst at X"))
@@ -240,6 +251,18 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/3/", st), "")
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/4/", st), "")
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/9/", st), "")
+
+    def test_fit_rules_version(self):
+        url = "https://x/jobs/view/12/"
+        logger.set_job_fit(url, "fit", "подходит", "Junior BA", "Acme", rev=1)
+        st = logger.load_jobs_state()
+        # вердикт по прежним правилам не берём и вакансию проверяем заново
+        self.assertIsNone(logger.get_job_fit(url, rev=2))
+        self.assertEqual(logger.get_job_fit(url, rev=1)["verdict"], "fit")
+        logger.set_job_fit(url, "mismatch", "junior", "Junior BA", "Acme", rev=1)
+        st = logger.load_jobs_state()
+        self.assertEqual(logger.skip_job_reason(url, st, fit_rev=1), "опыта явно не хватает")
+        self.assertEqual(logger.skip_job_reason(url, st, fit_rev=2), "")
 
     def test_fit_state(self):
         url = "https://x/jobs/view/7/"

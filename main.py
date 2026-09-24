@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 import config as _cfg
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
-                    MAX_CONNECTS_PER_WEEK, matches_direction)
+                    MAX_CONNECTS_PER_WEEK, matches_direction, is_below_level)
 
 # Настройки, появившиеся позже config.py у пользователя, — со значением по
 # умолчанию, чтобы старый конфиг не ломал запуск.
@@ -29,7 +29,8 @@ from linkedin_search import (get_browser_context, login, load_cookies, save_cook
                              is_logged_in, collect_all_jobs, load_job_page,
                              hiring_team_from_page, find_company_contacts)
 from message_gen import (generate_message, generate_referral_message,
-                         generate_followup_message, score_job_relevance, assess_fit)
+                         generate_followup_message, score_job_relevance, assess_fit,
+                         FIT_RULES_REV)
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              already_in_conversations, get_connection_degree,
                              send_via_message, dismiss_popups, human_delay,
@@ -55,17 +56,22 @@ def job_status(page, job_url: str, title: str, company: str) -> dict:
         return {"closed": False, "verdict": "unknown", "reason": "вакансия не записана"}
     job = {"url": job_url, "title": title, "company": company}
     if not load_job_page(page, job):
-        cached = get_job_fit(job_url) or {"verdict": "unknown",
-                                          "reason": "страница вакансии не загрузилась"}
+        cached = get_job_fit(job_url, FIT_RULES_REV) or {
+            "verdict": "unknown", "reason": "страница вакансии не загрузилась"}
         return dict(cached, closed=False)
     if job.get("closed"):
         mark_job(job_url, "closed", title, company)
         return {"closed": True, "verdict": "unknown", "reason": "вакансия закрыта"}
-    fit = get_job_fit(job_url)
+    # Junior/стажировка — тоже причина не писать: шаг назад по уровню.
+    if is_below_level(title):
+        return {"closed": False, "verdict": "mismatch",
+                "reason": "вакансия ниже текущего уровня (junior/стажировка)"}
+    fit = get_job_fit(job_url, FIT_RULES_REV)
     if not fit:
         fit = assess_fit(title, company, job.get("description", ""))
         if fit["verdict"] != "unknown":
-            set_job_fit(job_url, fit["verdict"], fit["reason"], title, company)
+            set_job_fit(job_url, fit["verdict"], fit["reason"], title, company,
+                        FIT_RULES_REV)
     return dict(fit, closed=False)
 
 
@@ -365,11 +371,18 @@ def main():
             if remote:
                 print(f"⏭  Отсеяно удалённых вакансий: {len(remote)} "
                       f"(например: {remote[0]['location'][:40]})")
+        # Junior и стажировки — шаг назад: видно по названию, страницу
+        # открывать незачем. Требования вида «1-2 года» ловит assess_fit.
+        below = [j for j in jobs if is_below_level(j["title"])]
+        jobs = [j for j in jobs if not is_below_level(j["title"])]
+        if below:
+            print(f"⏭  Отсеяно ниже уровня (junior, стажировки): {len(below)} "
+                  f"(например: {below[0]['title'][:44]})")
 
         jobs_state = load_jobs_state()
         skipped, fresh_jobs = {}, []
         for j in jobs:
-            why = skip_job_reason(j["url"], jobs_state)
+            why = skip_job_reason(j["url"], jobs_state, FIT_RULES_REV)
             if why:
                 skipped[why] = skipped.get(why, 0) + 1
             else:
@@ -491,11 +504,11 @@ def main():
             # где опыта явно не хватает (10+ лет, узкая платформа, «только
             # для граждан ОАЭ»), только портит впечатление: так вышло с
             # Senior CAMS Business Analyst в Luxoft.
-            fit = get_job_fit(job["url"]) or assess_fit(
+            fit = get_job_fit(job["url"], FIT_RULES_REV) or assess_fit(
                 job["title"], job["company"], job.get("description", ""))
             if fit["verdict"] != "unknown":
                 set_job_fit(job["url"], fit["verdict"], fit["reason"],
-                            job["title"], job["company"])
+                            job["title"], job["company"], FIT_RULES_REV)
             if fit["verdict"] == "mismatch":
                 print(f"   ⏭️  Опыта явно не хватает: {fit['reason']}")
                 continue

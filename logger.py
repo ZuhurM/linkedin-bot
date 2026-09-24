@@ -294,34 +294,47 @@ def _save_jobs_state(state: dict):
         json.dump(state, f, ensure_ascii=False, indent=1)
 
 
-def set_job_fit(url: str, verdict: str, reason: str, title: str = "", company: str = ""):
+def set_job_fit(url: str, verdict: str, reason: str, title: str = "",
+                company: str = "", rev=None):
     """Запоминает вердикт assess_fit, чтобы не спрашивать модель повторно.
 
     Хранится рядом со статусом вакансии, но отдельно от него: вакансия может
-    быть «done» по людям и одновременно «mismatch» по опыту.
+    быть «done» по людям и одновременно «mismatch» по опыту. rev — версия
+    правил отбора, по которой получен вердикт.
     """
     state = load_jobs_state()
     rec = state.get(url, {"status": "", "title": title, "company": company})
-    rec.update({"fit": verdict, "fit_reason": reason,
+    rec.update({"fit": verdict, "fit_reason": reason, "fit_rev": rev,
                 "fit_checked": datetime.now().strftime("%Y-%m-%d")})
     state[url] = rec
     _save_jobs_state(state)
 
 
-def get_job_fit(url: str):
-    """{"verdict", "reason"} из памяти вакансий или None, если не проверяли."""
+def get_job_fit(url: str, rev=None):
+    """{"verdict", "reason"} из памяти вакансий или None, если не проверяли.
+
+    Вердикт, полученный по другой версии правил, считается устаревшим:
+    иначе правка правил не действовала бы на уже проверенные вакансии.
+    """
     rec = load_jobs_state().get(url) or {}
-    if rec.get("fit"):
-        return {"verdict": rec["fit"], "reason": rec.get("fit_reason", "")}
-    return None
+    if not rec.get("fit"):
+        return None
+    if rev is not None and rec.get("fit_rev") != rev:
+        return None
+    return {"verdict": rec["fit"], "reason": rec.get("fit_reason", "")}
 
 
-def skip_job_reason(url: str, state: dict) -> str:
-    """Почему вакансию можно не открывать; '' — открывать."""
+def skip_job_reason(url: str, state: dict, fit_rev=None) -> str:
+    """Почему вакансию можно не открывать; '' — открывать.
+
+    fit_rev — текущая версия правил отбора: вердикт, полученный по другой
+    версии, не учитывается и вакансия проверяется заново.
+    """
     rec = state.get(url)
     if not rec:
         return ""
-    if rec.get("fit") == "mismatch":
+    fit_current = fit_rev is None or rec.get("fit_rev") == fit_rev
+    if rec.get("fit") == "mismatch" and fit_current:
         return "опыта явно не хватает"
     if rec.get("status") == "closed":
         return "вакансия закрыта"

@@ -440,6 +440,12 @@ No explanation, just the array."""
 # ошибка в одну сторону тратит обращение впустую, в другую — теряет вакансию.
 FIT_MODEL = MESSAGE_MODEL
 
+# Версия правил отбора. Сохранённые вердикты с другой версией считаются
+# устаревшими и перепроверяются — иначе после правки правил вакансии,
+# проверенные раньше, навсегда остались бы с прежним решением.
+# 2 — добавлен отсев ролей НИЖЕ уровня кандидата (junior, стажировки).
+FIT_RULES_REV = 2
+
 
 def assess_fit(job_title: str, company: str, job_description: str) -> dict:
     """Хватает ли кандидату опыта для вакансии — до любого обращения.
@@ -483,7 +489,12 @@ Verdicts:
     (BACKGROUND says the candidate is relocating, so "UAE Nationals only" or
     "Emiratis only" is not met);
   * a language that is not listed in BACKGROUND is required;
-  * a professional licence or certification is mandatory and absent from BACKGROUND.
+  * a professional licence or certification is mandatory and absent from BACKGROUND;
+  * the role is clearly BELOW the candidate's level: the title or the requirements
+    mark it as junior, intern, graduate, trainee or entry level, or the required
+    experience is 3 or more years below the candidate's (e.g. "1-2 years" for a
+    candidate with 5+). Such an application looks like a step back and is treated
+    the same as a missing requirement.
 - "stretch" - noticeable gaps but none of the above: adjacent domain, a year or two
   short, some missing tools.
 - "fit" - the core requirements are covered by BACKGROUND.
