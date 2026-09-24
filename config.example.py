@@ -161,7 +161,13 @@ DIRECTIONS = {
         "role": "Project Manager",
         "cv": "cv_project_manager.pdf",
         "pitch": MY_PITCH_PM,
-        "queries": ["Project Manager"],
+        # Запрос «Project Manager» в ОАЭ — это стройка: 24.09 из 32 найденных
+        # вакансий 31 отсеялась, 19 из них из-за строительства и инженерии
+        # (FIDIC, Primavera, CAD, дипломы civil engineering). Сужаем запрос,
+        # чтобы стройка отсеивалась на стороне LinkedIn, а не нашими
+        # проверками: каждая проверка — это загрузка страницы и вызов модели.
+        "queries": ["IT Project Manager", "Digital Project Manager",
+                    "Technical Project Manager"],
         "target": [
             "project manager", "project management", "programme manager",
             "program manager", "delivery manager", "delivery lead",
