@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-from config import COOKIES_FILE
+from config import COOKIES_FILE, DIRECTIONS, direction_of
 from linkedin_search import (
     get_browser_context, login, load_cookies, is_logged_in,
     collect_all_jobs, get_recruiters_from_job, find_company_contacts,
@@ -83,7 +83,10 @@ def main():
             if job.get("closed"):
                 out("→ вакансия закрыта (No longer accepting applications), бот её пропустит")
                 continue
-            fit = assess_fit(job["title"], job["company"], desc)
+            # Направление задаёт резюме, питч и критерии проверки
+            d = DIRECTIONS[direction_of(job["title"]) or "ba"]
+            out(f"направление: {d['role']} (резюме {d['cv']})")
+            fit = assess_fit(job["title"], job["company"], desc, d["pitch"], d["role"])
             out(f"соответствие опыту: {fit['verdict']} — {fit['reason']}")
             if fit["verdict"] == "mismatch":
                 out("→ бот эту вакансию пропустит")
@@ -102,7 +105,8 @@ def main():
                                generate_message(
                                    job_title=job["title"], company=job["company"],
                                    recruiter_name=r["name"], job_description=desc,
-                                   contact_role=r.get("role", ""), job_url=job["url"]))
+                                   contact_role=r.get("role", ""), job_url=job["url"],
+                                   pitch=d["pitch"], role=d["role"]))
             else:
                 contacts = find_company_contacts(page, job)
                 if not contacts:
@@ -121,7 +125,8 @@ def main():
                                    job_url=job["url"], job_title=job["title"],
                                    job_description=desc,
                                    contact_role=c.get("role", ""),
-                                   contact_type=c.get("contact_type", "referral")))
+                                   contact_type=c.get("contact_type", "referral"),
+                                   pitch=d["pitch"], role=d["role"]))
 
         browser.close()
 

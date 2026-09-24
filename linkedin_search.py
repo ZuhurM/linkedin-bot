@@ -699,8 +699,10 @@ def find_company_contacts(page, job: dict) -> list:
             def _headline(person):
                 return f"{person.get('raw', '')} {person.get('role', '')}"
 
+            direction = job.get("direction", "ba")
             peers = [p for p in people
-                     if is_peer_level(_headline(p)) and matches_peer_profile(_headline(p))]
+                     if is_peer_level(_headline(p))
+                     and matches_peer_profile(_headline(p), direction)]
             fallback = [p for p in people if is_peer_level(_headline(p))]
             skipped = len(people) - len(fallback)
             if skipped:

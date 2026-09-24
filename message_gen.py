@@ -146,17 +146,20 @@ def _ask_claude(prompt: str, max_tokens: int) -> str:
         return ""
 
 
-def _candidate_block() -> str:
+def _candidate_block(pitch: str = None, role: str = None) -> str:
     # Питч многострочный и структурированный — схлопывать его в одну строку
     # нельзя, иначе теряются разделы и списки достижений.
+    #
+    # pitch/role приходят от направления вакансии (DIRECTIONS): для Business
+    # Analyst и Project Manager это разные факты и разное резюме.
     return f"""CANDIDATE (the person writing):
 - Name: {MY_NAME}
 - Signs messages as: {MY_SIGNATURE}
-- Target role: {MY_ROLE}
+- Target role: {role or MY_ROLE}
 - LinkedIn: {MY_LINKEDIN_URL}
 
 BACKGROUND (the only source of facts about the candidate):
-{MY_PITCH.strip()}"""
+{(pitch or MY_PITCH).strip()}"""
 
 
 def _job_block(job_title: str, company: str, job_description: str = "") -> str:
@@ -225,7 +228,7 @@ WHO THE EMPLOYER IS:
 
 def generate_message(job_title: str, company: str, recruiter_name: str = None,
                      job_description: str = "", contact_role: str = "",
-                     job_url: str = "") -> str:
+                     job_url: str = "", pitch: str = None, role: str = None) -> str:
     """Полное письмо рекрутеру под конкретную вакансию.
 
     Короткого варианта под записку к connect больше нет: записки мы не
@@ -236,7 +239,7 @@ def generate_message(job_title: str, company: str, recruiter_name: str = None,
 
     prompt = f"""Write a LinkedIn direct message to a recruiter about a specific vacancy.
 
-{_candidate_block()}
+{_candidate_block(pitch, role)}
 
 {_job_block(job_title, company, job_description)}
 
@@ -254,7 +257,7 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - recruite
     if not text:
         text = FULL_MESSAGE_TEMPLATE.format(
             first_name=first_name, job_title=job_title or "this",
-            company_part=_company_part(company), my_role=MY_ROLE,
+            company_part=_company_part(company), my_role=role or MY_ROLE,
             signature=MY_SIGNATURE)
     # Ссылка на вакансию обязательна: получатель должен видеть, о какой
     # именно позиции речь, без догадок.
@@ -265,7 +268,8 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - recruite
 
 def generate_referral_message(contact_name: str, company: str, job_url: str,
                               job_title: str = "", job_description: str = "",
-                              contact_role: str = "", contact_type: str = "referral") -> str:
+                              contact_role: str = "", contact_type: str = "referral",
+                              pitch: str = None, role: str = None) -> str:
     """Просьба о реферале — сотруднику компании или её HR."""
     first_name = first_name_of(contact_name)
 
@@ -275,7 +279,7 @@ def generate_referral_message(contact_name: str, company: str, job_url: str,
 
     prompt = f"""Write a short LinkedIn message asking for a referral for a specific vacancy.
 
-{_candidate_block()}
+{_candidate_block(pitch, role)}
 
 {_job_block(job_title, company, job_description)}
 
@@ -293,7 +297,7 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - {who}.
         return REFERRAL_MESSAGE_TEMPLATE.format(
             first_name=first_name, company_part=_company_part(company),
             job_url=job_url, my_linkedin=MY_LINKEDIN_URL,
-            job_title=job_title or "open", my_role=MY_ROLE,
+            job_title=job_title or "open", my_role=role or MY_ROLE,
             signature=MY_SIGNATURE)
 
     # страхуемся: ссылки должны присутствовать
@@ -307,7 +311,8 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - {who}.
 
 def generate_followup_message(contact_name: str, company: str, job_title: str = "",
                               contact_role: str = "", contact_type: str = "referral",
-                              job_url: str = "") -> str:
+                              job_url: str = "", pitch: str = None,
+                              role: str = None) -> str:
     """Письмо ПОСЛЕ принятия запроса в контакты.
 
     Это уже не холодный заход: человек принял приглашение, поэтому текст
@@ -322,7 +327,7 @@ def generate_followup_message(contact_name: str, company: str, job_title: str = 
     prompt = f"""Write a LinkedIn follow-up message. The recipient has just ACCEPTED
 the candidate's connection request, so this is no longer a cold outreach.
 
-{_candidate_block()}
+{_candidate_block(pitch, role)}
 
 VACANCY OF INTEREST:
 - Title: {job_title or 'n/a'}
@@ -347,10 +352,11 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''}.
                    "profile to the hiring team?"
                    if contact_type in ("hr", "referral") else
                    "Would it make sense to have a short conversation about the role?")
+        my_role = role or MY_ROLE
         text = (f"Hi {first_name},\n\n"
                 f"Thank you for connecting!\n\n"
-                f"I'm a {MY_ROLE} and I'm interested in the "
-                f"{job_title or f'open {MY_ROLE}'} role{_company_part(company)}. "
+                f"I'm a {my_role} and I'm interested in the "
+                f"{job_title or f'open {my_role}'} role{_company_part(company)}. "
                 f"{request}\n\n"
                 f"I'm attaching my resume for reference.\n\n"
                 f"Thank you!\n{MY_SIGNATURE}")
@@ -359,8 +365,12 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''}.
     return text
 
 
-def score_job_relevance(jobs: list) -> list:
-    """Ранжирует вакансии по релевантности через Claude API."""
+def score_job_relevance(jobs: list, pitch: str = None, role: str = None) -> list:
+    """Ранжирует вакансии по релевантности через Claude API.
+
+    Вакансии передаются по одному направлению: критерии для Business Analyst
+    и Project Manager разные.
+    """
     if not jobs:
         return []
 
@@ -391,10 +401,10 @@ def score_job_relevance(jobs: list) -> list:
 
     # Критерии — из профиля кандидата, а не из захардкоженной строки: при
     # смене направления ранжирование иначе отстаёт молча.
-    prompt = f"""Rate these job postings by relevance for a candidate targeting the role of {MY_ROLE}.
+    prompt = f"""Rate these job postings by relevance for a candidate targeting the role of {role or MY_ROLE}.
 
 CANDIDATE BACKGROUND (summary):
-{MY_PITCH.strip()[:1200]}
+{(pitch or MY_PITCH).strip()[:1200]}
 
 Adjacent roles are acceptable, but rank postings whose title matches the target role higher.
 
@@ -447,7 +457,8 @@ FIT_MODEL = MESSAGE_MODEL
 FIT_RULES_REV = 2
 
 
-def assess_fit(job_title: str, company: str, job_description: str) -> dict:
+def assess_fit(job_title: str, company: str, job_description: str,
+               pitch: str = None, role: str = None) -> dict:
     """Хватает ли кандидату опыта для вакансии — до любого обращения.
 
     {"verdict": "fit" | "stretch" | "mismatch" | "unknown", "reason": str}
@@ -469,8 +480,10 @@ avoid applying where the candidate CLEARLY lacks what the role requires: recruit
 notice and reject such applications (one replied that a role needed 10+ years and
 card-issuing experience the CV does not show).
 
+The candidate is applying for {role or MY_ROLE} roles.
+
 CANDIDATE BACKGROUND (the only source of facts about the candidate):
-{MY_PITCH.strip()}
+{(pitch or MY_PITCH).strip()}
 
 VACANCY:
 - Title: {job_title or 'n/a'}

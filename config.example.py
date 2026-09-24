@@ -9,46 +9,56 @@ LINKEDIN_EMAIL    = "you@example.com"
 LINKEDIN_PASSWORD = "ЗАПОЛНИ"
 
 MY_NAME = "Зухур"
-MY_SIGNATURE = "Zukhur"          # подпись в письмах (они на английском)
-MY_ROLE = "Business Analyst"
 
 # Единственный источник фактов о кандидате для генератора сообщений.
 # Модели прямо запрещено выходить за пределы этого блока, поэтому чем
 # конкретнее здесь, тем предметнее получаются письма. Взято из резюме.
-MY_PITCH = """
-Business Analyst with 5+ years in IT, e-commerce and fintech. Works at the
-intersection of business processes, data and product: requirements gathering,
-process analysis, and analytical tooling for data-driven decisions across
-cross-functional teams.
+MY_PITCH_BA = """
+Business Analyst with 5+ years in IT, e-commerce and fintech. Turns ambiguous
+business problems into structured requirements and delivered process changes:
+elicitation, documentation, specification, and validation of the result with
+the delivery team.
 
 CORE SKILLS
-- Business analysis: AS-IS / TO-BE process analysis, requirements gathering and
-  documentation, BPMN, CJM, stakeholder management, gap analysis, discovery,
-  hypothesis testing, A/B testing, post-release analysis, RICE, OKR.
-- Data & BI: SQL, Power BI, DataLens, Tableau, Grafana, Power Query, advanced
-  Excel; cohort, funnel and unit-economics analysis; P&L, revenue / GMV / SLA.
-- Methodologies & tools: Agile, Scrum, Kanban, sprints, Jira, Confluence, Miro,
+- Business analysis: requirements elicitation, documentation and prioritisation
+  (BRD/FRD, functional specifications, user stories, acceptance criteria);
+  AS-IS / TO-BE process analysis, gap analysis, discovery; UAT and testing of
+  delivered changes; backlog management, RICE, OKR; stakeholder management; CJM.
+  Reads BPMN notation but does NOT model in it — never claim BPMN modelling.
+- Delivery: works with development teams in Scrum and Kanban (backlog grooming,
+  sprint planning, acceptance of delivered changes). Jira, Confluence, Miro,
   Notion.
+- Data & BI, used to support the analysis rather than as the main job: SQL,
+  Power BI, DataLens, Tableau, Grafana, Power Query, advanced Excel; cohort,
+  funnel and unit-economics analysis; P&L, revenue / GMV / SLA.
+- No experience with API/integration work (REST, JSON, Postman) or data
+  modelling — never claim it.
 
 EXPERIENCE
 - Sber (financial services, 111M clients), 2023 - present. Business Analyst /
   Division Manager, premium client segment. Analysed the premium client channel
-  and found growth levers contributing to ~13.5% annual revenue increase. Built
-  a unified backlog and requirements management system, raising team launch
-  throughput by 27%. Built an error-monitoring dashboard in Grafana for release
-  tracking. Standardised the regular-proposals process for Product Owners
-  (~30% QoQ NPV growth). Designed recommendation logic in the CRM for personal
-  managers, increasing revenue by 19%.
+  and found growth levers contributing to ~13.5% annual revenue increase.
+  Gathered requirements, wrote the specification and tested the delivered
+  recommendation logic in the CRM for personal managers, increasing revenue by
+  19%. Standardised the regular-proposals process for Product Owners (~30% QoQ
+  NPV growth). Built a unified backlog and requirements management system,
+  raising team launch throughput by 27%. Designed a customer psychographic
+  profiling methodology (PVI) and documented the data requirements for it,
+  including an audit of 428 client-level fields consolidated into ~48 features.
+  Built an error-monitoring dashboard in Grafana for release tracking.
 - Yandex.Market (e-commerce, 18M clients), 2023. Business Analyst / Process
-  Optimization Manager across commerce, logistics and marketing. Diagnosed a
-  dead-stock issue and built DataLens reporting, contributing to a 20% GMV
-  increase. End-to-end analysis of the return cycle and its automation,
-  improving logistics SLA by 50%.
+  Optimization Manager across commerce, logistics and marketing. Analysed the
+  return cycle end to end, defined the new target process chain and handed it to
+  the delivery team as requirements, improving logistics SLA by 50%. Diagnosed a
+  dead-stock issue and specified DataLens reporting for it, contributing to a
+  20% GMV increase.
 - OZON (e-commerce, 58M clients), 2021 - 2023. Business Analyst / Process
-  Optimization Manager, commercial department. Designed and launched a
-  parallel-import process supporting $10M turnover in 2022. Automated category
-  manager reporting (4 hours -> 2 minutes per report). Optimised the return
-  cycle, cutting GMV losses by 35%. Built a Power BI analytics system for the
+  Optimization Manager, commercial department. Gathered requirements and
+  documented the target parallel-import process, launched it with $10M turnover
+  in 2022. Analysed the return cycle, found the bottleneck and specified the
+  process change, cutting GMV losses by 35%. Collected reporting requirements
+  from category managers and specified the automation that replaced manual work
+  (4 hours -> 2 minutes per report). Built a Power BI analytics system for the
   commercial department, increasing GMV by 18% in the first quarter.
 
 EDUCATION
@@ -63,62 +73,164 @@ OTHER
 - Open to relocation: UAE, UK, EU.
 """
 
+MY_PITCH_PM = """
+Project Manager with 5+ years leading cross-functional initiatives in IT,
+e-commerce and fintech: scoping, stakeholder alignment, Agile delivery with
+development teams and post-launch review. Manages and mentors direct reports.
+
+CORE SKILLS
+- Project & delivery management: end-to-end delivery ownership, roadmap
+  management, risk and issue management, business case development,
+  prioritisation (RICE, OKR), stakeholder management, cross-functional team
+  leadership, people management (goal-setting, performance reviews).
+- Agile delivery: Scrum, Kanban, sprint planning and backlog grooming with
+  development teams; Jira, Confluence, Miro, Notion.
+- Requirements & analysis: requirements gathering and documentation (BRD/FRD,
+  user stories, acceptance criteria), AS-IS / TO-BE process analysis, gap
+  analysis, discovery, UAT and acceptance testing, CJM.
+- Data & BI, used to ground delivery decisions: SQL, Power BI, DataLens,
+  Tableau, Grafana, advanced Excel; cohort, funnel and unit-economics analysis;
+  P&L, revenue / GMV / SLA.
+- No PMP / PRINCE2 / Agile certification — never claim one. No experience with
+  construction, engineering or oil & gas projects, none with API/integration
+  work or data modelling, and does not model in BPMN — never claim any of it.
+
+EXPERIENCE
+- Sber (financial services, 111M clients), 2023 - present. Business Analyst /
+  Division Manager, premium client segment. Leads end-to-end delivery of process
+  initiatives and manages a team of direct reports (goal-setting, prioritisation,
+  performance reviews). Led requirements gathering and delivery of CRM
+  recommendation logic for personal managers, increasing revenue by 19%.
+  Directed analysis of the premium client channel (~13.5% annual revenue
+  increase). Led standardisation of the regular-proposals process (~30% QoQ NPV
+  growth). Owned design and rollout of a unified backlog and requirements
+  management system (+27% team launch throughput). Led a customer psychographic
+  profiling initiative (PVI) and a full audit of 428 client-level data fields
+  consolidated into ~48 features.
+- Yandex.Market (e-commerce, 18M clients), 2023. Led process-improvement
+  initiatives across commerce, logistics and marketing. Led an end-to-end review
+  of the return cycle and directed the rollout of the new target process,
+  improving logistics SLA by 50%. Led the dead-stock initiative from diagnosis
+  through delivery of the DataLens solution, contributing to a 20% GMV increase.
+- OZON (e-commerce, 58M clients), 2021 - 2023. Led commercial process-improvement
+  initiatives. Led the parallel-import initiative end to end, from requirements
+  through launch, supporting $10M turnover in 2022. Directed the return-cycle
+  review and the process change that cut GMV losses by 35%. Led automation of
+  category-manager reporting (4 hours -> 2 minutes per report). Directed the
+  build of a Power BI analytics system for the commercial department (+18% GMV
+  in the first quarter).
+
+EDUCATION
+- RSU Moscow: MSc (2020-2022) and BSc (2016-2020) in Computer Science and
+  Engineering. Yandex Practicum: Product Management for Experienced
+  Professionals (2024).
+
+OTHER
+- English C1, Russian native, German A2.
+- Looking for a Project Manager / delivery role in fintech, e-commerce or
+  marketplace businesses. Open to relocation: UAE, UK, EU.
+"""
+
 MY_LINKEDIN_URL = "https://linkedin.com/in/zuhur-mirzomamadov/"
 
-# --- Поиск ---
-SEARCH_QUERIES = [
-    "Business Analyst",
-    # раскомментируй, чтобы добавить смежные направления
-    # (каждый запрос = отдельный проход поиска):
-#    "Product Owner",
-#    "Product Manager",
+# --- Направления ---
+# У каждого направления своё резюме, свой питч и свой фильтр названий.
+# Вакансия, письмо и вложение должны совпадать: резюме Business Analyst на
+# вакансию Project Manager (и наоборот) — это отклик мимо.
+_COMMON_BLOCK = [
+    "engineer", "developer", "designer", "architect", "sales",
+    "account manager", "marketing manager", "recruiter", "accountant",
+    "auditor", "trader", "product manager", "product owner",
 ]
 
+DIRECTIONS = {
+    "ba": {
+        "role": "Business Analyst",
+        "cv": "cv_business_analyst.pdf",
+        "pitch": MY_PITCH_BA,
+        "queries": ["Business Analyst"],
+        "target": [
+            "business analyst", "business analysis", "ba /", "/ ba",
+            "data analyst", "systems analyst", "system analyst",
+            "product analyst", "reporting analyst", "process analyst",
+            "analytics", "analyst",
+        ],
+        "block": _COMMON_BLOCK + ["project manager"],
+    },
+    "pm": {
+        "role": "Project Manager",
+        "cv": "cv_project_manager.pdf",
+        "pitch": MY_PITCH_PM,
+        "queries": ["Project Manager"],
+        "target": [
+            "project manager", "project management", "programme manager",
+            "program manager", "delivery manager", "delivery lead",
+            "project lead", "pmo",
+        ],
+        # В ОАЭ «Project Manager» — чаще всего стройка и инженерные проекты.
+        # Отсеиваем по названию, чтобы не тратить на них проверку и обращения.
+        "block": _COMMON_BLOCK + [
+            "construction", "civil", "mep", "hvac", "epc", "fit-out", "fitout",
+            "interior", "structural", "marine", "site manager", "facade",
+            "landscape", "oil & gas", "oil and gas",
+        ],
+    },
+}
+
+# Значения по умолчанию для старых имён (направление BA).
+MY_ROLE = DIRECTIONS["ba"]["role"]
+MY_PITCH = DIRECTIONS["ba"]["pitch"]
+SEARCH_QUERIES = [q for d in DIRECTIONS.values() for q in d["queries"]]
+
+
+# --- Поиск ---
 SEARCH_LOCATIONS = [
     "Dubai",
     "Abu Dhabi",
-    # поиск по всей стране ("United Arab Emirates") новых вакансий не даёт:
-    # его первые результаты совпадают с Дубаем и Абу-Даби
+    # "United Arab Emirates" проверяли 21.09: первые 40 результатов — те же
+    # свежие вакансии Дубая и Абу-Даби, новых ноль. Только тратит время.
 ]
 
-# Не брать вакансии с пометкой "(Remote)" в карточке. Hybrid/On-site остаются.
+# Удалённые вакансии (пометка "(Remote)" в карточке) не берём: нужна работа
+# с переездом в ОАЭ. Hybrid и On-site остаются.
 EXCLUDE_REMOTE_JOBS = True
 
 
-# --- Направление ---
-# Работаем ТОЛЬКО с вакансиями, подходящими под направление. Это защита от
-# ситуации, когда резюме Business Analyst уходит на продуктовую вакансию:
-# такое уже случалось после смены направления, когда в очереди остались
-# контакты, привязанные к вакансиям прошлого этапа.
+# Роли ниже текущего уровня: стажировки и джуниор-позиции. Отдельным
+# выражением по границам слов, а не подстрокой: "intern" встречается внутри
+# "international" и "internal", и такие вакансии отсеялись бы зря.
+BELOW_LEVEL_PATTERN = r"\b(junior|jr|intern|interns|internship|trainee|graduate|entry[\s-]?level|apprentice)\b"
 
-TARGET_TITLE_KEYWORDS = [
-    "business analyst", "business analysis", "ba /", "/ ba",
-    "data analyst", "systems analyst", "system analyst",
-    "product analyst", "reporting analyst", "process analyst",
-    "analytics", "analyst",
-]
 
-# Явно чужие направления — не трогаем, даже если слово "analyst" затесалось
-# в описание должности.
-BLOCK_TITLE_KEYWORDS = [
-    "product manager", "product owner", "project manager",
-    "engineer", "developer", "designer", "architect",
-    "sales", "account manager", "marketing manager", "recruiter",
-    "accountant", "auditor", "trader",
-]
+def is_below_level(title: str) -> bool:
+    """True, если вакансия ниже текущего уровня (junior, стажировка)."""
+    import re
+    return bool(re.search(BELOW_LEVEL_PATTERN, (title or "").lower()))
+
+
+def direction_of(title: str) -> str:
+    """Ключ направления для вакансии ("ba" / "pm") или "" — вакансия не наша.
+
+    От него зависит всё дальнейшее: какое резюме приложить, из какого питча
+    писать и с чем сверять требования.
+    """
+    import re
+    t = (title or "").lower()
+    for key, d in DIRECTIONS.items():
+        if any(b in t for b in d["block"]):
+            continue
+        if any(k in t for k in d["target"]):
+            return key
+        # Отдельное слово "BA" — частая аббревиатура в названиях
+        # ("Senior BA Orchestrade"), по подстроке её не поймать.
+        if key == "ba" and re.search(r"\bba\b", t):
+            return key
+    return ""
 
 
 def matches_direction(title: str) -> bool:
-    """True, если вакансия соответствует текущему направлению."""
-    import re
-    t = (title or "").lower()
-    if any(b in t for b in BLOCK_TITLE_KEYWORDS):
-        return False
-    if any(k in t for k in TARGET_TITLE_KEYWORDS):
-        return True
-    # Отдельное слово "BA" — частая аббревиатура в названиях
-    # ("Senior BA Orchestrade"), по подстроке её не поймать.
-    return bool(re.search(r"\bba\b", t))
+    """True, если вакансия относится к одному из направлений."""
+    return bool(direction_of(title))
 
 
 
@@ -142,27 +254,26 @@ def is_peer_level(text: str) -> bool:
     return not any(w in t for w in SENIORITY_STOPWORDS)
 
 
-def matches_peer_profile(text: str) -> bool:
-    """True, если профиль человека того же толка, что и наше направление."""
+def matches_peer_profile(text: str, direction: str = "ba") -> bool:
+    """True, если профиль человека того же толка, что и вакансия.
+
+    Реферал по вакансии Project Manager просим у менеджера проектов, а не
+    у аналитика, поэтому сверяемся со списком названий её направления.
+    """
     t = (text or "").lower()
-    if any(k in t for k in TARGET_TITLE_KEYWORDS):
+    d = DIRECTIONS.get(direction) or DIRECTIONS["ba"]
+    if any(k in t for k in d["target"]):
         return True
     import re
-    return bool(re.search(r"\bba\b", t))
+    return direction == "ba" and bool(re.search(r"\bba\b", t))
 
 # --- Лимиты ---
 # Считаются ТОЛЬКО доставленные сообщения. Connect-запросы сюда не входят.
 MAX_MESSAGES_PER_DAY = 10
-# Потолок обращений к людям (сообщения + connect + неудачные попытки) за
-# ОДИН прогон. Держим с запасом к дневной норме писем: письмо уходит не
-# каждому — большинству сперва нужен connect, — и на 15 обращений прогон
-# обрывался на трёх письмах из пяти. От поломки защищает не этот потолок,
-# а серия неудач подряд (MAX_FAIL_STREAK).
+# Предохранитель: сколько всего обращений к людям (сообщения + connect +
+# неудачные попытки) допустимо за ОДИН прогон. Нужен на случай, когда
+# что-то ломается и бот иначе пошёл бы по десяткам живых профилей подряд.
 MAX_ACTIONS_PER_RUN = 30
-# Сколько неудач подряд считаем поломкой и останавливаем прогон. Это и есть
-# настоящий признак «что-то сломалось»: при сбитом селекторе бот иначе
-# прошёл бы живым трафиком по десяткам профилей.
-MAX_FAIL_STREAK = 5
 # Недельный потолок приглашений. У LinkedIn он свой (порядка 100-200 для
 # бесплатного аккаунта) и при переборе запросы молча отклоняются. Держим
 # запас, чтобы упереться в наш лимит раньше, чем в их.
@@ -170,11 +281,18 @@ MAX_CONNECTS_PER_WEEK = 80
 MIN_DELAY_SECONDS    = 40
 MAX_DELAY_SECONDS    = 100
 WORK_HOURS_START     = 9
-WORK_HOURS_END       = 23
+WORK_HOURS_END       = 23   # расширено для теста
 
 # --- Файлы ---
 LOG_FILE      = "log.csv"
 COOKIES_FILE  = "linkedin_cookies.json"
 
 # --- Резюме ---
-CV_FILE = "cv_business_analyst.pdf"  # Путь к PDF резюме
+# Путь к PDF по умолчанию; у каждого направления свой файл (DIRECTIONS).
+CV_FILE = DIRECTIONS["ba"]["cv"]
+
+# Подпись в письмах латиницей (письма на английском)
+MY_SIGNATURE = "Zukhur"
+
+# Сколько неудач подряд считаем поломкой и останавливаем прогон.
+MAX_FAIL_STREAK = 5

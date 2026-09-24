@@ -776,8 +776,14 @@ def _chat_belongs_to(frame: Frame, target_url: str, target_name: str,
     return False, f"в шапке чата нет имени адресата ({target_name})"
 
 
-def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
-    """Отправляет сообщение + CV через правильный фрейм."""
+def send_via_message(page: Page, recruiter_url: str, message: str,
+                     cv_path: str = None) -> dict:
+    """Отправляет сообщение + CV через правильный фрейм.
+
+    cv_path — резюме направления вакансии (см. DIRECTIONS): на вакансию
+    Project Manager нужно приложить PM-резюме, а не BA. Без него берётся
+    файл по умолчанию из config.
+    """
     # Последний рубеж: через эту функцию уходит любое письмо — и дожим, и
     # обращения по вакансиям. Фильтры в main.py отсеивают раньше, но если
     # контакт дошёл сюда в обход них, письмо всё равно не уйдёт.
@@ -787,6 +793,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
         from config import CV_FILE
     except ImportError:
         CV_FILE = None
+    cv = cv_path or CV_FILE
 
     try:
         if recruiter_url not in page.url:
@@ -873,11 +880,11 @@ def send_via_message(page: Page, recruiter_url: str, message: str) -> dict:
 
         # Резюме. Текст письма обещает вложение, поэтому без него письмо не
         # уходит — раньше результат прикрепления не проверялся вовсе.
-        if not CV_FILE:
+        if not cv:
             close_all_chats(page)
             return {"success": False,
-                    "reason": "CV_FILE не задан, а письмо обещает вложение — не отправляю"}
-        if not attach_cv_in_frame(page, msg_frame, CV_FILE):
+                    "reason": "резюме не задано, а письмо обещает вложение — не отправляю"}
+        if not attach_cv_in_frame(page, msg_frame, cv):
             _remove_attachments(msg_frame)
             close_all_chats(page)
             return {"success": False,
@@ -1473,7 +1480,7 @@ def get_connection_degree(page: Page) -> str:
 
 
 def send_connection_request(page: Page, recruiter_url: str, message: str,
-                            allow_connect: bool = True) -> dict:
+                            allow_connect: bool = True, cv_path: str = None) -> dict:
     """Пробует написать сообщение; если нельзя — отправляет запрос в контакты
     БЕЗ записки. Полное сообщение уйдёт позже, после принятия запроса."""
     try:
@@ -1493,7 +1500,7 @@ def send_connection_request(page: Page, recruiter_url: str, message: str,
         # видна на профиле (или мы точно в контактах по бейджу 1st) — и только
         # если это не получилось, добавляем в контакты через Connect.
         if degree == "1st" or btn_type == "message":
-            msg_result = send_via_message(page, recruiter_url, message)
+            msg_result = send_via_message(page, recruiter_url, message, cv_path)
             if msg_result["success"]:
                 return msg_result
             print(f"   ⏭️  Message не удалось ({msg_result['reason']}) — пробуем Connect...")

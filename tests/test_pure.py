@@ -156,6 +156,28 @@ class Direction(unittest.TestCase):
         self.assertFalse(matches_direction("Product Manager (analytics)"))
         self.assertFalse(matches_direction("Data Engineer"))
 
+    def test_direction_routing(self):
+        from config import direction_of, DIRECTIONS
+        self.assertEqual(direction_of("Senior Business Analyst"), "ba")
+        self.assertEqual(direction_of("Data Analyst"), "ba")
+        self.assertEqual(direction_of("Senior BA Orchestrade"), "ba")
+        self.assertEqual(direction_of("IT Project Manager"), "pm")
+        self.assertEqual(direction_of("Delivery Manager"), "pm")
+        self.assertEqual(direction_of("PMO Lead"), "pm")
+        # стройка и инженерия в ОАЭ — самые частые «Project Manager»
+        for title in ("Project Manager - Construction", "Civil Project Manager",
+                      "Project Manager (MEP)", "Product Manager", "Sales Manager"):
+            self.assertEqual(direction_of(title), "", title)
+        # у каждого направления своё резюме и свой питч
+        self.assertNotEqual(DIRECTIONS["ba"]["cv"], DIRECTIONS["pm"]["cv"])
+        self.assertNotEqual(DIRECTIONS["ba"]["pitch"], DIRECTIONS["pm"]["pitch"])
+
+    def test_peer_profile_follows_direction(self):
+        self.assertTrue(matches_peer_profile("Senior Business Analyst at X", "ba"))
+        self.assertFalse(matches_peer_profile("Senior Business Analyst at X", "pm"))
+        self.assertTrue(matches_peer_profile("Project Manager, delivery", "pm"))
+        self.assertFalse(matches_peer_profile("Project Manager, delivery", "ba"))
+
     def test_remote(self):
         from main import is_remote
         self.assertTrue(is_remote({"location": "Dubai, Dubai, United Arab Emirates (Remote)"}))
@@ -209,8 +231,9 @@ class LogAndState(unittest.TestCase):
         logger.init_log()
         with open(logger.LOG_FILE, newline="", encoding="utf-8") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[0], self.OLD_HEADER + ["contact_type"])
-        self.assertEqual(rows[1], row + [""])
+        added = [h for h in logger.HEADERS if h not in self.OLD_HEADER]
+        self.assertEqual(rows[0], self.OLD_HEADER + added)
+        self.assertEqual(rows[1], row + [""] * len(added))
         self.assertTrue(os.path.exists(logger.LOG_FILE + ".bak"))
         logger.init_log()                       # повторно — без изменений
         with open(logger.LOG_FILE, newline="", encoding="utf-8") as f:

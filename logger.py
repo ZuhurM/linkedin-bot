@@ -30,7 +30,7 @@ FINAL_FAILURE_MARKERS = (
 # значениями при init_log, порядок существующих не меняется.
 HEADERS = ["date", "time", "company", "job_title", "job_url", "location", "recruiter",
            "recruiter_url", "action", "message_delivered", "message", "status", "reason",
-           "contact_type"]
+           "contact_type", "direction"]
 
 
 def init_log():
@@ -102,6 +102,9 @@ def write_log(job: dict, message: str, status: bool, reason: str = "", action: s
         human_status,
         reason,
         job.get("contact_type", "") or "",
+        # направление вакансии: от него зависит, какое резюме и питч
+        # использовать при дожиме после принятия приглашения
+        job.get("direction", "") or "",
     ]
     with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -218,6 +221,7 @@ def get_pending_connect_records() -> list:
                 # кто это — рекрутер вакансии, HR или коллега: от этого
                 # зависит текст дожима после принятия приглашения
                 "contact_type": (row.get("contact_type") or (prev or {}).get("contact_type") or ""),
+                "direction": (row.get("direction") or (prev or {}).get("direction") or ""),
             }
     return list(best.values())
 

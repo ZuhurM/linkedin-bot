@@ -3,6 +3,7 @@ import fcntl
 import os
 import sys
 import time, random
+from itertools import zip_longest
 from datetime import datetime
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -10,7 +11,8 @@ from playwright.sync_api import sync_playwright
 import config as _cfg
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
-                    MAX_CONNECTS_PER_WEEK, matches_direction, is_below_level)
+                    MAX_CONNECTS_PER_WEEK, matches_direction, is_below_level,
+                    DIRECTIONS, direction_of)
 
 # Настройки, появившиеся позже config.py у пользователя, — со значением по
 # умолчанию, чтобы старый конфиг не ломал запуск.
@@ -41,7 +43,8 @@ from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit)
 
 
-def job_status(page, job_url: str, title: str, company: str) -> dict:
+def job_status(page, job_url: str, title: str, company: str,
+               direction: str = "ba") -> dict:
     """Можно ли писать о вакансии при дожиме: {"closed", "verdict", "reason"}.
 
     Страницу открываем всегда, даже если вердикт по опыту уже в памяти:
@@ -68,7 +71,9 @@ def job_status(page, job_url: str, title: str, company: str) -> dict:
                 "reason": "вакансия ниже текущего уровня (junior/стажировка)"}
     fit = get_job_fit(job_url, FIT_RULES_REV)
     if not fit:
-        fit = assess_fit(title, company, job.get("description", ""))
+        d = DIRECTIONS.get(direction) or DIRECTIONS["ba"]
+        fit = assess_fit(title, company, job.get("description", ""),
+                         d["pitch"], d["role"])
         if fit["verdict"] != "unknown":
             set_job_fit(job_url, fit["verdict"], fit["reason"], title, company,
                         FIT_RULES_REV)
@@ -134,8 +139,13 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
             # закрыться, а могла быть отобрана ещё до проверки соответствия.
             # Писать о ней, когда опыта явно не хватает, — повторить историю
             # с Luxoft (CAMS, 10+ лет): человек сам укажет, что резюме не то.
+            # Направление берём из лога; у старых строк его нет — определяем
+            # по названию вакансии.
+            direction = (rec.get("direction") or direction_of(rec.get("job_title", ""))
+                         or "ba")
+            d = DIRECTIONS[direction]
             fit = job_status(page, rec.get("job_url", ""), rec.get("job_title", ""),
-                             rec.get("company", ""))
+                             rec.get("company", ""), direction)
             if fit["closed"]:
                 print(f"   ⏸  {rec['name'][:32]} принял запрос, но вакансия "
                       f"«{rec.get('job_title', '')[:40]}» уже закрыта — письмо о ней "
@@ -149,12 +159,13 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
                     {"company": rec.get("company", "—"), "title": rec.get("job_title", "—"),
                      "url": rec.get("job_url", "—"), "location": "—",
                      "recruiter_name": rec["name"], "recruiter_url": rec["url"],
-                     "contact_type": rec.get("contact_type", "")},
+                     "contact_type": rec.get("contact_type", ""), "direction": direction},
                     "", True, f"Вакансия не по опыту: {fit['reason']}", "closed")
                 sent_urls.add(rec["url"])
                 continue
 
-            print(f"   ✅ {rec['name'][:32]} принял запрос — отправляю сообщение")
+            print(f"   ✅ {rec['name'][:32]} принял запрос — отправляю сообщение "
+                  f"[{d['role']}]")
             job_url = rec.get("job_url", "")
             # Рекрутеру вакансии — про роль и разговор; HR и коллеге — про
             # реферал. Старые строки лога без contact_type считаем рефералом.
@@ -164,8 +175,9 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
                 job_title=rec.get("job_title", ""),
                 job_url="" if job_url in ("", "—") else job_url,
                 contact_type=rec.get("contact_type") or "referral",
+                pitch=d["pitch"], role=d["role"],
             )
-            result = send_via_message(page, rec["url"], message)
+            result = send_via_message(page, rec["url"], message, cv_path=d["cv"])
             if result["success"]:
                 # Дневной лимит — про ДОСТАВЛЕННЫЕ письма. Неудачная попытка
                 # (таймаут перехода, слетевший фрейм) не должна съедать слот:
@@ -176,7 +188,8 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
             write_log(
                 {"company": rec.get("company", "—"), "title": rec.get("job_title", "—"),
                  "url": rec.get("job_url", "—"), "location": "—",
-                 "recruiter_name": rec["name"], "recruiter_url": rec["url"]},
+                 "recruiter_name": rec["name"], "recruiter_url": rec["url"],
+                 "contact_type": rec.get("contact_type", ""), "direction": direction},
                 message, result["success"], result["reason"], result.get("action", ""),
             )
             if result["success"]:
@@ -360,8 +373,12 @@ def main():
 
         # Сначала отсев, потом ранжирование: незачем ранжировать чужие
         # направления и вакансии, по которым уже всё сделано.
-        off_direction = [j for j in all_jobs if not matches_direction(j["title"])]
-        jobs = [j for j in all_jobs if matches_direction(j["title"])]
+        # Направление вакансии решает всё дальнейшее: какое резюме приложить,
+        # из какого питча писать и с чем сверять требования.
+        for j in all_jobs:
+            j["direction"] = direction_of(j["title"])
+        off_direction = [j for j in all_jobs if not j["direction"]]
+        jobs = [j for j in all_jobs if j["direction"]]
         if off_direction:
             print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
                   f"(например: {off_direction[0]['title'][:44]})")
@@ -397,8 +414,18 @@ def main():
             print("=" * 55)
             return
 
+        # Ранжируем каждое направление отдельно (критерии разные), затем
+        # чередуем: иначе бюджет прогона съест одно направление целиком.
         print("\n🤖 Оцениваю релевантность через Claude...")
-        ranked_jobs = score_job_relevance(fresh_jobs)
+        by_direction = {}
+        for j in fresh_jobs:
+            by_direction.setdefault(j["direction"], []).append(j)
+        ranked_lists = []
+        for key, group in by_direction.items():
+            d = DIRECTIONS[key]
+            print(f"   {d['role']}: {len(group)}")
+            ranked_lists.append(score_job_relevance(group, d["pitch"], d["role"]))
+        ranked_jobs = [j for row in zip_longest(*ranked_lists) for j in row if j]
         print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
 
         messages_sent = 0               # доставленные сообщения — против дневного лимита
@@ -420,6 +447,7 @@ def main():
             вставлять дважды.
             """
             nonlocal messages_sent, actions, connects_left, fail_streak
+            d = DIRECTIONS[job["direction"]]
             kind = person.get("contact_type", "referral")
             label = f" ({person.get('role', '')}) [{kind}]" if kind != "recruiter" else ""
             print(f"\n   → {person['name']}{label}")
@@ -438,13 +466,15 @@ def main():
                         job_title=job["title"], company=job["company"],
                         recruiter_name=person["name"],
                         job_description=job.get("description", ""),
-                        contact_role=person.get("role", ""), job_url=job["url"])
+                        contact_role=person.get("role", ""), job_url=job["url"],
+                        pitch=d["pitch"], role=d["role"])
                 else:
                     message = generate_referral_message(
                         contact_name=person["name"], company=job["company"],
                         job_url=job["url"], job_title=job.get("title", ""),
                         job_description=job.get("description", ""),
-                        contact_role=person.get("role", ""), contact_type=kind)
+                        contact_role=person.get("role", ""), contact_type=kind,
+                        pitch=d["pitch"], role=d["role"])
             except Exception as e:
                 print(f"   ❌ Ошибка генерации: {e}")
                 return
@@ -452,7 +482,8 @@ def main():
             print(f"   📝 сообщение ({len(message)} симв.): {message[:70]}...")
             print("   📨 Отправляю...")
             result = send_connection_request(page, person["url"], message,
-                                             allow_connect=connects_left > 0)
+                                             allow_connect=connects_left > 0,
+                                             cv_path=d["cv"])
             actions += 1
             if result["success"]:
                 if result.get("action") == "message":
@@ -488,7 +519,8 @@ def main():
                           f"{messages_left}, обращений {actions}/{MAX_ACTIONS_PER_RUN}")
                 break
 
-            print(f"\n📋 {job['title']} — {job['company']}")
+            print(f"\n📋 {job['title']} — {job['company']} "
+                  f"[{DIRECTIONS[job['direction']]['role']}]")
             print("   📄 Загружаю вакансию...")
             if not load_job_page(page, job):
                 print("   ⏭️  Страница вакансии не загрузилась — вернусь в следующий раз")
@@ -504,8 +536,10 @@ def main():
             # где опыта явно не хватает (10+ лет, узкая платформа, «только
             # для граждан ОАЭ»), только портит впечатление: так вышло с
             # Senior CAMS Business Analyst в Luxoft.
+            d = DIRECTIONS[job["direction"]]
             fit = get_job_fit(job["url"], FIT_RULES_REV) or assess_fit(
-                job["title"], job["company"], job.get("description", ""))
+                job["title"], job["company"], job.get("description", ""),
+                d["pitch"], d["role"])
             if fit["verdict"] != "unknown":
                 set_job_fit(job["url"], fit["verdict"], fit["reason"],
                             job["title"], job["company"], FIT_RULES_REV)
