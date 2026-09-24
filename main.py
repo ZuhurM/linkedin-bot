@@ -147,9 +147,20 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
             fit = job_status(page, rec.get("job_url", ""), rec.get("job_title", ""),
                              rec.get("company", ""), direction)
             if fit["closed"]:
-                print(f"   ⏸  {rec['name'][:32]} принял запрос, но вакансия "
-                      f"«{rec.get('job_title', '')[:40]}» уже закрыта — письмо о ней "
-                      f"не пишу, оставляю в очереди")
+                # Раньше такие оставались в очереди и проверялись каждый
+                # прогон впустую: вакансия закрыта навсегда, писать о ней
+                # нечего.
+                print(f"   🗄  {rec['name'][:32]} принял запрос, но вакансия "
+                      f"«{rec.get('job_title', '')[:40]}» закрыта — не пишу, "
+                      f"снимаю с очереди")
+                write_log(
+                    {"company": rec.get("company", "—"), "title": rec.get("job_title", "—"),
+                     "url": rec.get("job_url", "—"), "location": "—",
+                     "recruiter_name": rec["name"], "recruiter_url": rec["url"],
+                     "contact_type": rec.get("contact_type", ""), "direction": direction},
+                    "", True, "Вакансия закрыта (No longer accepting applications)",
+                    "closed")
+                sent_urls.add(rec["url"])
                 continue
             if fit["verdict"] == "mismatch":
                 print(f"   🗄  {rec['name'][:32]} принял запрос, но по вакансии "
