@@ -12,7 +12,7 @@ import config as _cfg
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
                     MAX_CONNECTS_PER_WEEK, matches_direction, is_below_level,
-                    DIRECTIONS, direction_of)
+                    DIRECTIONS, direction_of, is_blocked_company)
 
 # Настройки, появившиеся позже config.py у пользователя, — со значением по
 # умолчанию, чтобы старый конфиг не ломал запуск.
@@ -393,6 +393,14 @@ def main():
         if off_direction:
             print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
                   f"(например: {off_direction[0]['title'][:44]})")
+        # Стройка, которую не видно по названию: её выдаёт работодатель.
+        blocked_co = [j for j in jobs if is_blocked_company(
+            j.get("company", ""), j["title"], j["direction"])]
+        if blocked_co:
+            jobs = [j for j in jobs if not is_blocked_company(
+                j.get("company", ""), j["title"], j["direction"])]
+            print(f"⏭  Отсеяно строительных компаний: {len(blocked_co)} "
+                  f"(например: {blocked_co[0]['company'][:40]})")
         if EXCLUDE_REMOTE_JOBS:
             remote = [j for j in jobs if is_remote(j)]
             jobs = [j for j in jobs if not is_remote(j)]

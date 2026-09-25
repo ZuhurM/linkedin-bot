@@ -1,12 +1,11 @@
 # ============================================================
-#  ШАБЛОН НАСТРОЕК — скопируй в config.py и заполни своими данными
-#  (config.py в git не попадает: в нём ключ и пароль)
+#  НАСТРОЙКИ БОТА
 # ============================================================
 
-ANTHROPIC_API_KEY = "sk-ant-ЗАПОЛНИ"
+ANTHROPIC_API_KEY = "sk-ant-api03-ВАШ_КЛЮЧ"
 
-LINKEDIN_EMAIL    = "you@example.com"
-LINKEDIN_PASSWORD = "ЗАПОЛНИ"
+LINKEDIN_EMAIL = "your@email.com"
+LINKEDIN_PASSWORD = "ВАШ_ПАРОЛЬ"
 
 MY_NAME = "Зухур"
 
@@ -180,6 +179,21 @@ DIRECTIONS = {
             "interior", "structural", "marine", "site manager", "facade",
             "landscape", "oil & gas", "oil and gas",
         ],
+        # Сужение запроса (24.09) стройку убавило, но не убрало: 25.09 до
+        # проверки опыта дошли одиннадцать таких вакансий, и все отсеялись.
+        # По названию их не отличить — «Senior Project Manager - Site»,
+        # «PROJECT MANAGER» — выдаёт работодатель. Каждая такая проверка
+        # стоит загрузки страницы и вызова модели, поэтому отсеиваем раньше.
+        # Первая группа — имена, вторая — слова, по которым узнаётся отрасль
+        # у компаний, которых в списке нет.
+        "block_companies": [
+            "aecom", "parsons", "ghd", "wsp", "jacobs", "worley", "arcadis",
+            "atkins", "adnoc", "hill international", "turner & townsend",
+            "mace", "dar al-handasah", "khatib", "danube",
+            "construction", "contracting", "contractors", "engineering",
+            "properties", "property", "real estate", "developers",
+            "builders", "interiors", "infrastructure",
+        ],
     },
 }
 
@@ -212,6 +226,32 @@ def is_below_level(title: str) -> bool:
     """True, если вакансия ниже текущего уровня (junior, стажировка)."""
     import re
     return bool(re.search(BELOW_LEVEL_PATTERN, (title or "").lower()))
+
+
+# Явный айтишный маркер в названии. Отменяет отсев по компании: у ADNOC и
+# подобных есть свои IT-подразделения, и «Digital Project Manager» там —
+# нормальная вакансия.
+IT_TITLE_PATTERN = (
+    r"\b(it|digital|software|erp|crm|sap|oracle|salesforce|data|platform|"
+    r"cloud|cyber|application|e-?commerce)\b"
+)
+
+
+def is_blocked_company(company: str, title: str = "", direction: str = "") -> bool:
+    """True, если работодатель строит и название не выдаёт айтишную роль.
+
+    Проверка идёт по списку направления: у BA такого списка нет намеренно.
+    Бизнес-аналитик в строительной компании — это всё те же требования,
+    процессы и отчётность, терять такие вакансии незачем.
+    """
+    import re
+    blocked = DIRECTIONS.get(direction, {}).get("block_companies")
+    if not blocked:
+        return False
+    c = (company or "").lower()
+    if not any(b in c for b in blocked):
+        return False
+    return not re.search(IT_TITLE_PATTERN, (title or "").lower())
 
 
 def direction_of(title: str) -> str:

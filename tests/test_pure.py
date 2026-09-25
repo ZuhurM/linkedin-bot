@@ -197,6 +197,32 @@ class Direction(unittest.TestCase):
                       "Senior Business Analyst", "Business Analyst"):
             self.assertFalse(is_below_level(title), title)
 
+    def test_blocked_company(self):
+        from config import is_blocked_company
+        # реальные вакансии 25.09: название чистое, стройку выдаёт компания
+        for company, title in (("GHD", "Senior Project Manager- Site"),
+                               ("Parsons Corporation", "Senior Project Manager - Abu Dhabi Package"),
+                               ("ADNOC Group", "PROJECT MANAGER"),
+                               ("AECOM", "Assistant Project Manager (Urbanism + Planning)"),
+                               ("Wasael Property Management", "Senior Project Manager"),
+                               ("Danube Group", "Project Manager")):
+            self.assertTrue(is_blocked_company(company, title, "pm"), company)
+        # у тех же компаний есть свои IT-подразделения — такие вакансии берём
+        for company, title in (("ADNOC Group", "Digital Project Manager"),
+                               ("AECOM", "IT Project Manager"),
+                               ("Jacobs", "SAP Project Manager")):
+            self.assertFalse(is_blocked_company(company, title, "pm"), company)
+        # обычные работодатели фильтр не трогает
+        self.assertFalse(is_blocked_company("IBM", "SAP Project Manager", "pm"))
+        self.assertFalse(is_blocked_company("Salt", "Technical Project Manager", "pm"))
+        # компания не определилась — отсева нет, решает проверка опыта
+        self.assertFalse(is_blocked_company("—", "Project Manager", "pm"))
+        self.assertFalse(is_blocked_company("", "", "pm"))
+        # BA у строителей — нормальная вакансия, отсева нет
+        self.assertFalse(is_blocked_company("AECOM", "Business Analyst", "ba"))
+        self.assertFalse(is_blocked_company("Danube Properties", "Business Analyst", "ba"))
+        self.assertFalse(is_blocked_company("AECOM", "Project Manager", ""))
+
     def test_peers(self):
         self.assertFalse(is_peer_level("Head of Engineering at X"))
         self.assertTrue(is_peer_level("Business Analyst at X"))
