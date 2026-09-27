@@ -164,6 +164,17 @@ class Direction(unittest.TestCase):
         self.assertEqual(direction_of("IT Project Manager"), "pm")
         self.assertEqual(direction_of("Delivery Manager"), "pm")
         self.assertEqual(direction_of("PMO Lead"), "pm")
+        # приставки и хвосты подходят сами, без перечисления
+        for title in ("Senior Project Manager", "Project Manager II",
+                      "Assistant Project Manager", "Technical Program Manager",
+                      "Lead Project Manager (Digital)", "PROJECT MANAGER"):
+            self.assertEqual(direction_of(title), "pm", title)
+        # аббревиатура — по границам слов
+        self.assertEqual(direction_of("Senior PM"), "pm")
+        self.assertEqual(direction_of("PM - Digital Products"), "pm")
+        # "pm" внутри других слов не считается
+        for title in ("PMP Certified Trainer", "Shift Lead 9am-5pm"):
+            self.assertEqual(direction_of(title), "", title)
         # стройка и инженерия в ОАЭ — самые частые «Project Manager»
         for title in ("Project Manager - Construction", "Civil Project Manager",
                       "Project Manager (MEP)", "Product Manager", "Sales Manager"):

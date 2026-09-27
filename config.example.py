@@ -154,24 +154,37 @@ DIRECTIONS = {
             "product analyst", "reporting analyst", "process analyst",
             "analytics", "analyst",
         ],
+        # «Senior BA Orchestrade» — подстрокой не взять, «ba» сидит внутри
+        # «database» и «Abu Dhabi».
+        "abbr": r"\bba\b",
         "block": _COMMON_BLOCK + ["project manager"],
     },
     "pm": {
         "role": "Project Manager",
         "cv": "cv_project_manager.pdf",
         "pitch": MY_PITCH_PM,
-        # Запрос «Project Manager» в ОАЭ — это стройка: 24.09 из 32 найденных
-        # вакансий 31 отсеялась, 19 из них из-за строительства и инженерии
-        # (FIDIC, Primavera, CAD, дипломы civil engineering). Сужаем запрос,
-        # чтобы стройка отсеивалась на стороне LinkedIn, а не нашими
-        # проверками: каждая проверка — это загрузка страницы и вызов модели.
-        "queries": ["IT Project Manager", "Digital Project Manager",
-                    "Technical Project Manager"],
+        # Широкий запрос + сузившие рядом. Историю стоит держать в голове:
+        # 24.09 по одному «Project Manager» из 32 вакансий отсеялось 31, и
+        # запрос сузили до IT/Digital/Technical. Но за 26–27.09 сузившие
+        # запросы дали по 5–11 вакансий против сорока у широкого, и приток
+        # PM упал до одной вакансии в день — столько их в окне и есть.
+        # Стройку теперь снимают фильтр работодателя и чёрный список слов,
+        # поэтому широкий запрос снова безопасен. Сузившие оставлены: у
+        # широкого выборка обрезана на сороковой вакансии, и айтишные,
+        # лежащие ниже, видны только по своему запросу.
+        "queries": ["Project Manager", "IT Project Manager",
+                    "Digital Project Manager", "Technical Project Manager"],
+        # Приставки и хвосты не перечисляем: сверка идёт подстрокой по
+        # названию в нижнем регистре, поэтому «Senior Project Manager»,
+        # «Project Manager II» и «Assistant Project Manager» подходят сами.
         "target": [
             "project manager", "project management", "programme manager",
             "program manager", "delivery manager", "delivery lead",
             "project lead", "pmo",
         ],
+        # Аббревиатура: «Senior PM», «PM - Digital Products». Подстрокой её
+        # не взять — «pm» сидит внутри «PMP» и «5pm», поэтому по границам слов.
+        "abbr": r"\bpm\b",
         # В ОАЭ «Project Manager» — чаще всего стройка и инженерные проекты.
         # Отсеиваем по названию, чтобы не тратить на них проверку и обращения.
         "block": _COMMON_BLOCK + [
@@ -267,9 +280,8 @@ def direction_of(title: str) -> str:
             continue
         if any(k in t for k in d["target"]):
             return key
-        # Отдельное слово "BA" — частая аббревиатура в названиях
-        # ("Senior BA Orchestrade"), по подстроке её не поймать.
-        if key == "ba" and re.search(r"\bba\b", t):
+        # Аббревиатура направления — только по границам слов: см. "abbr".
+        if d.get("abbr") and re.search(d["abbr"], t):
             return key
     return ""
 
