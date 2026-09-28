@@ -12,7 +12,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -46,6 +48,14 @@ class NameMatching(unittest.TestCase):
         self.assertFalse(ls._same_person("Nadia Sultana", "Muhsen Ahmed"))
         self.assertFalse(ls._same_person("", "Muhsen Ahmed"))
         self.assertFalse(ls._same_person("Nadia Sultana", ""))
+        # 21.09: сокращённое имя с должностью внутри — тот же человек
+        self.assertTrue(ls._same_person(
+            "Lana (Business I IT Recruiter/HR /Talanted Sourser) Putiatina",
+            "Svitlana Putiatina"))
+        # одна фамилия, разные имена — разные люди
+        self.assertFalse(ls._same_person("Imran Khan", "Mohammed Khan"))
+        # вхождение по словам, а не подстрокой
+        self.assertFalse(ls._same_person("Sara Ali", "Sara Alina"))
 
     def test_invite_recipient_regex(self):
         text = ("Add a note to your invitation?\n\nPersonalize your invitation to "
@@ -117,6 +127,142 @@ class Blocklist(unittest.TestCase):
         url = "https://www.linkedin.com/in/nadia-sultana-87139878/"
         self.assertFalse(ls.send_via_message(None, url, "text")["success"])
         self.assertFalse(ls.send_via_connect(None, profile_url=url)["success"])
+
+
+class _Url:
+    def __init__(self, url):
+        self.url = url
+
+
+class SessionWall(unittest.TestCase):
+    def test_wall_pages_stop_the_run(self):
+        for url in ("https://www.linkedin.com/checkpoint/challenge/AgFxyz",
+                    "https://www.linkedin.com/authwall?trk=bf&original_referer=",
+                    "https://www.linkedin.com/login?session_redirect=%2Fin%2Fx",
+                    "https://www.linkedin.com/uas/login?session_redirect=x"):
+            with self.assertRaises(lsr.SessionLost, msg=url):
+                lsr.check_session(_Url(url))
+
+    def test_normal_pages_pass(self):
+        # "/login" внутри слага — это профиль, а не страница входа
+        for url in ("https://www.linkedin.com/in/loginov-ivan/",
+                    "https://www.linkedin.com/in/jane-roe/",
+                    "https://www.linkedin.com/jobs/view/4469113803/",
+                    "https://www.linkedin.com/messaging/compose/?recipient=ACoAA"):
+            lsr.check_session(_Url(url))
+
+    def test_not_swallowed_by_broad_except(self):
+        # по коду десятки except Exception — ни один не должен её съесть
+        def swallow():
+            try:
+                raise lsr.SessionLost("x")
+            except Exception:
+                return "проглочено"
+        with self.assertRaises(lsr.SessionLost):
+            swallow()
+
+
+def _final(result: dict) -> bool:
+    """Запишется ли этот отказ в окончательные (см. logger)."""
+    return any(m in result.get("reason", "") for m in logger.FINAL_FAILURE_MARKERS)
+
+
+class _Keyboard:
+    def press(self, *_):
+        pass
+
+
+class _PageStub:
+    """Страница, по которой ничего не видно: переходы и ожидания — пустые."""
+
+    def __init__(self, btn=None):
+        self.url = "https://www.linkedin.com/in/jane-roe/"
+        self.keyboard = _Keyboard()
+        self._btn = btn
+
+    def goto(self, *_, **__):
+        pass
+
+    def wait_for_selector(self, *_, **__):
+        if self._btn is None:
+            raise ls.PlaywrightTimeout("нет")
+        return self._btn
+
+    def query_selector_all(self, *_):
+        return []                   # ссылок приглашения не видно
+
+    def evaluate_handle(self, *_):
+        return _NoElement()         # и меню More не находится
+
+
+class _NoElement:
+    def as_element(self):
+        return None
+
+
+class _Btn:
+    def is_visible(self):
+        return True
+
+    def get_attribute(self, *_):
+        return None
+
+
+@mock.patch.object(ls, "human_delay", lambda *a, **k: None)
+@mock.patch.object(ls, "dismiss_popups", lambda *a, **k: None)
+class NoFalseFinalFailure(unittest.TestCase):
+    """Несчитанная страница — не повод вычёркивать человека навсегда."""
+
+    URL = "https://www.linkedin.com/in/jane-roe/"
+
+    def test_unread_profile_is_retried(self):
+        with mock.patch.object(ls, "_profile_owner_name", return_value=""):
+            res = ls.send_via_connect(_PageStub(), profile_url=self.URL)
+        self.assertFalse(res["success"])
+        self.assertFalse(_final(res), res["reason"])
+
+    def test_unread_invite_window_is_retried(self):
+        with mock.patch.object(ls, "_invite_recipient", return_value=""):
+            res = ls._finish_connect(_PageStub(_Btn()), self.URL, "Jane Roe")
+        self.assertFalse(res["success"])
+        self.assertFalse(_final(res), res["reason"])
+
+    def test_other_person_in_invite_window_is_final(self):
+        with mock.patch.object(ls, "_invite_recipient", return_value="Nadia Sultana"):
+            res = ls._finish_connect(_PageStub(_Btn()), self.URL, "Muhsen Ahmed")
+        self.assertFalse(res["success"])
+        self.assertTrue(_final(res), res["reason"])
+
+    def test_first_degree_is_not_sent_to_connect(self):
+        # уже в контактах, письмо сорвалось: приглашать некого — и незачем
+        # получать «ссылки нет нигде», окончательный отказ
+        failed = {"success": False, "reason": "Резюме не прикрепилось"}
+        with mock.patch.object(ls, "get_connection_degree", return_value="1st"), \
+             mock.patch.object(ls, "get_btn_type", return_value="unknown"), \
+             mock.patch.object(ls, "send_via_message", return_value=failed), \
+             mock.patch.object(ls, "send_via_connect") as connect:
+            res = ls.send_connection_request(_PageStub(), self.URL, "text")
+        connect.assert_not_called()
+        self.assertEqual(res, failed)
+
+    def test_open_profile_still_falls_back_to_connect(self):
+        # 2nd-degree с кнопкой Message (Open Profile): письмо не ушло — приглашаем
+        with mock.patch.object(ls, "get_connection_degree", return_value="2nd"), \
+             mock.patch.object(ls, "get_btn_type", return_value="message"), \
+             mock.patch.object(ls, "send_via_message",
+                               return_value={"success": False, "reason": "нет поля"}), \
+             mock.patch.object(ls, "send_via_connect",
+                               return_value={"success": True, "action": "connect",
+                                             "reason": "ok"}) as connect:
+            res = ls.send_connection_request(_PageStub(), self.URL, "text")
+        connect.assert_called_once()
+        self.assertTrue(res["success"])
+
+    def test_session_wall_stops_instead_of_failing(self):
+        page = _PageStub()
+        page.url = "https://www.linkedin.com/checkpoint/challenge/AgF"
+        with self.assertRaises(lsr.SessionLost):
+            ls.send_connection_request(page, self.URL, "text")
 
 
 class CompanyCheck(unittest.TestCase):
@@ -311,6 +457,29 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(recs["https://www.linkedin.com/in/p1/"]["contact_type"], "recruiter")
         # окончательный отказ — не повторять; таймаут — повторить
         self.assertEqual(logger.get_final_failure_urls(), {"https://www.linkedin.com/in/p3/"})
+
+    def test_final_failures_are_precise_and_expire(self):
+        logger.init_log()
+        today = datetime.now().strftime("%Y-%m-%d")
+        old = (datetime.now() - timedelta(days=logger.FINAL_FAILURE_TTL_DAYS + 5)).strftime("%Y-%m-%d")
+        rows = [
+            (today, "no-link", "Нет ссылки приглашения ни на профиле, ни в меню More — connect не отправляю"),
+            (today, "stop-list", "Контакт в do_not_contact.txt — не пишу"),
+            (today, "other-window", "Окно приглашения не для адресата (в окне: A B, ждали: C D) — не отправляю"),
+            (old, "old-no-link", "Нет ссылки приглашения ни на профиле, ни в меню More — connect не отправляю"),
+            # сбои чтения — не окончательные
+            (today, "unread-profile", "Профиль не прочитался (имя владельца не найдено) — connect не отправляю, повторю позже"),
+            (today, "unread-window", "Имя в окне приглашения не прочиталось — не отправляю, повторю позже"),
+            (today, "no-msg-link", "У профиля нет своей ссылки на переписку — не пишу"),
+            (today, "no-urn", "В ссылке на переписку нет URN адресата — сверить не с чем, не пишу"),
+        ]
+        with open(logger.LOG_FILE, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=logger.HEADERS)
+            for date, slug, reason in rows:
+                w.writerow({"date": date, "recruiter_url": f"https://www.linkedin.com/in/{slug}/",
+                            "status": "❌ Ошибка", "reason": reason})
+        final = {u.split("/in/")[1].strip("/") for u in logger.get_final_failure_urls()}
+        self.assertEqual(final, {"no-link", "stop-list", "other-window"})
 
     def test_jobs_state(self):
         logger.mark_job("https://x/jobs/view/1/", "done", "BA", "Acme")

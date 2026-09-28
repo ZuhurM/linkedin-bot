@@ -76,6 +76,35 @@ def is_logged_in(page):
         return False
 
 
+class SessionLost(BaseException):
+    """LinkedIn выкинул на вход или проверку безопасности посреди прогона.
+
+    Дальше идти нельзя: каждая следующая страница — та же стена, а долбить
+    её подряд — прямой путь к ограничению аккаунта. И нельзя судить о
+    человеке по странице, которая его не показала: раньше это записывалось
+    как «у профиля нет ссылки приглашения» — окончательный отказ, человек
+    выбывал навсегда. Прогон останавливается целиком (см. main.py).
+
+    От BaseException, а не Exception — намеренно, как SystemExit: по коду
+    десятки широких except Exception, и каждый превратил бы потерю сессии
+    в обычную неудачу с тем самым ложным выводом о профиле.
+    """
+
+
+# Первый сегмент пути у страниц входа и проверки. Сравниваем сегмент
+# целиком: подстрока "/login" сидит и в профиле /in/loginov-ivan/.
+_SESSION_WALL_PATHS = {"login", "authwall", "checkpoint", "uas", "signup"}
+
+
+def check_session(page):
+    """Бросает SessionLost, если вместо нужной страницы открылся вход/проверка."""
+    from urllib.parse import urlparse
+    url = page.url or ""
+    first = urlparse(url).path.strip("/").split("/", 1)[0].lower()
+    if first in _SESSION_WALL_PATHS:
+        raise SessionLost(url[:120])
+
+
 # JS: находит карточки вакансий. LinkedIn держит ДВА интерфейса поиска и
 # переключает аккаунт между ними, поэтому поддерживаем оба:
 #   • новый "AI job search" — карточки это div[role=button] с хэшированными
@@ -271,10 +300,7 @@ def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
                 print("   ⚠️ Страница поиска не загрузилась — пропускаю")
                 break
             human_delay(3, 5)
-
-            if "login" in page.url or "checkpoint" in page.url:
-                print("   ⚠️ Не авторизован!")
-                return results
+            check_session(page)
 
             cards = _collect_cards(page, location, max_results - len(results))
             if not cards:
@@ -461,6 +487,7 @@ def load_job_page(page, job: dict) -> bool:
     try:
         page.goto(job["url"], wait_until="domcontentloaded", timeout=15000)
         human_delay(2, 3)
+        check_session(page)
 
         # Скроллим постепенно чтобы загрузить lazy-блоки
         for pos in [400, 800, 1200, 1800]:
@@ -651,8 +678,9 @@ def find_company_contacts(page, job: dict) -> list:
                f"?keywords={quote(keywords)}")
         page.goto(url, wait_until="domcontentloaded", timeout=15000)
         human_delay(2.5, 3.5)
-        if "login" in page.url or "checkpoint" in page.url:
-            return []
+        # Раньше здесь возвращался пустой список — и вакансия записывалась
+        # как «без контактов», хотя людей просто не показали.
+        check_session(page)
         page.evaluate("window.scrollBy(0, 600)")
         human_delay(1.5, 2.0)
         people = _extract_people_from_search(page) or []

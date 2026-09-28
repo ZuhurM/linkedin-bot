@@ -4,6 +4,8 @@ from pathlib import Path
 from urllib.parse import urljoin, unquote
 from playwright.sync_api import Page, Frame, TimeoutError as PlaywrightTimeout
 
+from linkedin_search import check_session
+
 
 def human_delay(min_s=1.0, max_s=3.5):
     time.sleep(random.uniform(min_s, max_s))
@@ -1188,6 +1190,14 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
         # Имя владельца снимаем здесь, на профиле: на странице приглашения
         # его уже нет, а сверять адресата окна перед отправкой не с чем.
         owner = _profile_owner_name(page)
+        if not owner:
+            # Имени нет — страница не прочиталась (не догрузилась, сменилась
+            # вёрстка). Судить по ней о ссылке приглашения нельзя: ответ
+            # «ссылки нет нигде» — окончательный отказ, и человек выбыл бы
+            # навсегда из-за сбоя загрузки.
+            return {"success": False,
+                    "reason": "Профиль не прочитался (имя владельца не найдено) — "
+                              "connect не отправляю, повторю позже"}
 
         invite = _invite_url(page, profile_url)
         if not invite and _open_owner_more_menu(page):
@@ -1213,6 +1223,7 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
         print(f"   🔗 Открываю окно приглашения по прямой ссылке")
         page.goto(invite, wait_until="domcontentloaded", timeout=20000)
         human_delay(2, 3)
+        check_session(page)
         return _finish_connect(page, profile_url, owner)
 
     except Exception as e:
@@ -1319,11 +1330,32 @@ def _invite_recipient(page: Page, btn=None) -> str:
 
 
 def _same_person(a: str, b: str) -> bool:
-    """Одно ли это имя — с поправкой на титулы и сертификаты ("X, CBAP")."""
-    x, y = _norm_name(a), _norm_name(b)
-    if not x or not y:
+    """Одно ли это имя — с поправкой на титулы, сертификаты и приписки.
+
+    Это вторая линия защиты: адресата уже гарантирует ссылка приглашения,
+    чей vanityName сверен с профилем (см. _invite_url). Здесь ловим грубое
+    несовпадение вроде Nadia Sultana вместо Muhsen Ahmed.
+
+    Два правила:
+    - одно имя целиком входит в другое — по словам, а не подстрокой:
+      "Muhsen Ahmed, CBAP" — это Muhsen Ahmed, а "Sara Alina" — не Sara Ali;
+    - совпала фамилия, а одно из имён входит в другое. 21.09 так вычеркнули
+      навсегда Svitlana Putiatina: в окне приглашения стояло "Lana (Business
+      I IT Recruiter/HR /Talanted Sourser) Putiatina" — люди сокращают имя
+      и вписывают в него должность. Imran Khan и Mohammed Khan так не
+      совпадут.
+    """
+    xs, ys = _norm_name(a).split(), _norm_name(b).split()
+    if not xs or not ys:
         return False
-    return x == y or x in y or y in x
+    short, long_ = sorted((xs, ys), key=len)
+    n = len(short)
+    if any(long_[i:i + n] == short for i in range(len(long_) - n + 1)):
+        return True
+    if len(xs) >= 2 and len(ys) >= 2 and xs[-1] == ys[-1]:
+        f1, f2 = xs[0], ys[0]
+        return min(len(f1), len(f2)) >= 3 and (f1 in f2 or f2 in f1)
+    return False
 
 
 def _finish_connect(page: Page, profile_url: str = None, owner_name: str = "") -> dict:
@@ -1360,12 +1392,19 @@ def _finish_connect(page: Page, profile_url: str = None, owner_name: str = "") -
             # прочиталось — не отправляем: пропустить контакт не страшно,
             # пригласить постороннего — страшно.
             recipient = _invite_recipient(page, btn)
+            if not recipient:
+                # Но «не прочиталось» — это сбой чтения, а не другой человек:
+                # окончательным отказом его не считаем. Иначе после смены
+                # текста окна LinkedIn бот вычёркивал бы всех подряд.
+                page.keyboard.press("Escape")
+                return {"success": False,
+                        "reason": "Имя в окне приглашения не прочиталось — "
+                                  "не отправляю, повторю позже"}
             if not _same_person(recipient, owner_name):
                 page.keyboard.press("Escape")
                 return {"success": False,
                         "reason": f"Окно приглашения не для адресата (в окне: "
-                                  f"{recipient or 'имя не прочитано'}, ждали: "
-                                  f"{owner_name or 'имя не известно'}) — не отправляю"}
+                                  f"{recipient}, ждали: {owner_name}) — не отправляю"}
             print(f"   🔒 окно приглашения для: {recipient}")
 
             print(f"   🔍 кнопка отправки найдена по: {sel}")
@@ -1486,6 +1525,7 @@ def send_connection_request(page: Page, recruiter_url: str, message: str,
     try:
         page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
         human_delay(2, 4)
+        check_session(page)
         dismiss_popups(page)
 
         degree = get_connection_degree(page)
@@ -1503,10 +1543,19 @@ def send_connection_request(page: Page, recruiter_url: str, message: str,
             msg_result = send_via_message(page, recruiter_url, message, cv_path)
             if msg_result["success"]:
                 return msg_result
+            if degree == "1st":
+                # Уже в контактах — приглашать некого. Раньше бот всё равно шёл
+                # в connect, не находил ссылки приглашения (у контакта её нет)
+                # и записывал «ссылки нет нигде» — окончательный отказ: человек
+                # выбывал навсегда из-за сбоя письма, которому положен повтор.
+                print(f"   ⏭️  Message не удалось ({msg_result['reason']}) — "
+                      f"человек уже в контактах, приглашать некого; повторю позже")
+                return msg_result
             print(f"   ⏭️  Message не удалось ({msg_result['reason']}) — пробуем Connect...")
             # send_via_message уже кликал/переходил — возвращаемся на профиль
             page.goto(recruiter_url, wait_until="domcontentloaded", timeout=15000)
             human_delay(1.5, 2.5)
+            check_session(page)
             dismiss_popups(page)
 
         if not allow_connect:

@@ -29,7 +29,8 @@ def is_remote(job: dict) -> bool:
     return "remote" in (job.get("location") or "").lower()
 from linkedin_search import (get_browser_context, login, load_cookies, save_cookies,
                              is_logged_in, collect_all_jobs, load_job_page,
-                             hiring_team_from_page, find_company_contacts)
+                             hiring_team_from_page, find_company_contacts,
+                             SessionLost, check_session)
 from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance, assess_fit,
                          FIT_RULES_REV)
@@ -128,6 +129,9 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
         try:
             page.goto(rec["url"], wait_until="domcontentloaded", timeout=20000)
             human_delay(2, 3)
+            # Без этого после потери сессии дожим обходил бы всю очередь
+            # (56 профилей) по стене входа: у каждого «ещё не принял».
+            check_session(page)
             dismiss_popups(page)
 
             degree = get_connection_degree(page)
@@ -608,4 +612,17 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SessionLost as e:
+        # Браузер закрывается вместе с Playwright; cookies НЕ сохраняем —
+        # сессия уже в состоянии проверки, затирать ею рабочие незачем.
+        print(f"\n🛑 LinkedIn открыл вход или проверку безопасности вместо страницы:")
+        print(f"   {e}")
+        print("   Прогон остановлен — долбить стену подряд значит нарваться на")
+        print("   ограничение аккаунта. Запусти вручную (python -u main.py) и пройди")
+        print("   проверку: cookies обновятся, и фоновые прогоны заработают снова.")
+        print("\n" + "=" * 55)
+        print_summary()
+        print("=" * 55)
+        sys.exit(2)

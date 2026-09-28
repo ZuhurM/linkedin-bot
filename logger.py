@@ -14,17 +14,31 @@ JOBS_STATE_FILE = str(Path(LOG_FILE).with_name("jobs_state.json"))
 # Причины отказа, после которых повторять обращение бессмысленно: они про
 # сам профиль, а не про сбой. Таймауты и «нет поля ввода» сюда не входят —
 # им положена ещё одна попытка (писать можно станет после принятия).
+# Окончательным считается только то, что бот реально прочитал: страница,
+# которая не догрузилась или не прочиталась, пишет свою причину
+# («профиль не прочитался», «имя в окне не прочиталось»), и она не здесь.
 #
 # Старая формулировка «У профиля нет своей ссылки приглашения» больше НЕ
 # окончательная: у профилей с кнопками Follow + Message ссылка лежала в меню
 # More, которое бот тогда не открывал. 18.09 так записали шестерых, и без
 # этой правки они выпали бы навсегда.
+#
+# Раньше здесь стояло общее «не пишу» — под него попадали и сбои чтения:
+# «нет своей ссылки на переписку», «в ссылке нет URN». Окончательный из
+# них только стоп-лист.
 FINAL_FAILURE_MARKERS = (
     "ни на профиле, ни в меню More",   # ссылки приглашения нет нигде
-    "не пишу",                 # do_not_contact, нет URN адресата
+    "do_not_contact.txt",      # стоп-лист
     "не для адресата",         # окно приглашения открылось на другого
     "заблокировал кнопку",     # LinkedIn просит email адресата
 )
+
+# Окончательный отказ — не навсегда. Причину пишет бот по тому, что увидел
+# на странице, и если LinkedIn сменит вёрстку, «ссылки нет нигде» начнёт
+# писаться всем подряд. Через 30 дней человек возвращается в работу: для
+# настоящего отказа это одна лишняя проверка в месяц, для ложного — предел
+# ущерба.
+FINAL_FAILURE_TTL_DAYS = 30
 
 # Новые колонки — только в конец: старые строки дополняются пустыми
 # значениями при init_log, порядок существующих не меняется.
@@ -255,14 +269,18 @@ def get_final_failure_urls() -> set:
     """
     if not os.path.exists(LOG_FILE):
         return set()
+    from datetime import timedelta
+    cutoff = (datetime.now() - timedelta(days=FINAL_FAILURE_TTL_DAYS)).strftime("%Y-%m-%d")
     last = {}
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             url = row.get("recruiter_url", "")
             if url and url != "—":
-                last[url] = (row.get("status", ""), row.get("reason", "") or "")
-    return {url for url, (status, reason) in last.items()
-            if status.startswith("❌") and any(m in reason for m in FINAL_FAILURE_MARKERS)}
+                last[url] = (row.get("status", ""), row.get("reason", "") or "",
+                             row.get("date", ""))
+    return {url for url, (status, reason, date) in last.items()
+            if status.startswith("❌") and date >= cutoff
+            and any(m in reason for m in FINAL_FAILURE_MARKERS)}
 
 
 def load_jobs_state() -> dict:
