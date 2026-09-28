@@ -331,8 +331,8 @@ def main():
     print(f"🤝 Connect за 7 дней: {connects_week} из {MAX_CONNECTS_PER_WEEK} "
           f"(осталось {max(connects_left, 0)})")
     if connects_left <= 0:
-        print("   ⚠️ Недельный лимит приглашений исчерпан — только письма, "
-              "connect отправляться не будет")
+        print("   ⚠️ Недельный лимит приглашений исчерпан — сегодня только дожим "
+              "принявших, новых людей не беру")
 
     messaged_urls = get_messaged_urls()
     pending_urls = get_pending_connect_urls()
@@ -381,6 +381,19 @@ def main():
         messages_left -= used
         if messages_left <= 0:
             print("\n✅ Дневной лимит сообщений израсходован на дожим принявших.")
+            _close(browser, context)
+            print("\n" + "=" * 55)
+            print_summary()
+            print("=" * 55)
+            return
+        # Новым людям почти всегда нужно приглашение: писать напрямую можно
+        # только контактам и открытым профилям. Без лимита бот генерировал
+        # письмо каждому (вызов модели), получал отказ и после пяти таких
+        # подряд останавливался с «похоже, что-то сломалось». Незачем и
+        # собирать вакансии — лимит скользящий и освободится сам.
+        if connects_left <= 0:
+            print("\n✋ Недельный лимит приглашений исчерпан — новых людей сегодня "
+                  "не беру, вакансии не собираю.")
             _close(browser, context)
             print("\n" + "=" * 55)
             print_summary()
@@ -469,7 +482,8 @@ def main():
         def budget_left():
             return (messages_sent < messages_left
                     and actions < MAX_ACTIONS_PER_RUN
-                    and fail_streak < MAX_FAIL_STREAK)
+                    and fail_streak < MAX_FAIL_STREAK
+                    and connects_left > 0)
 
         def contact(job: dict, person: dict) -> None:
             """Одно обращение к человеку по вакансии: письмо или приглашение.
@@ -529,6 +543,12 @@ def main():
                 sent_urls.add(person["url"])
                 fail_streak = 0
                 print(f"   ✅ {result['reason']}")
+            elif result.get("action") == "pending":
+                # Приглашение уже висит (отправлено вручную или раньше) —
+                # это не поломка, в серию неудач не идёт: пять таких подряд
+                # останавливали прогон с «похоже, что-то сломалось».
+                sent_urls.add(person["url"])
+                print(f"   ⏸  {result['reason']}")
             else:
                 fail_streak += 1
                 print(f"   ❌ {result['reason']}")
@@ -547,6 +567,9 @@ def main():
                 if fail_streak >= MAX_FAIL_STREAK:
                     print(f"\n🛑 {fail_streak} неудач подряд — похоже, что-то сломалось. "
                           f"Останавливаюсь, чтобы не ходить по живым профилям вслепую.")
+                elif connects_left <= 0:
+                    print("\n✋ Недельный лимит приглашений исчерпан посреди прогона — "
+                          "новых людей больше не беру.")
                 else:
                     print(f"\n✅ Бюджет прогона исчерпан: сообщений {messages_sent}/"
                           f"{messages_left}, обращений {actions}/{MAX_ACTIONS_PER_RUN}")
