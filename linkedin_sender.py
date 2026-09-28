@@ -144,12 +144,80 @@ def get_msg_frame(page: Page) -> Frame | None:
     return None
 
 
-def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
-    """Вставляет текст через pbcopy + Cmd+V — самый надёжный способ на Mac.
+_COMPOSER_TEXT_JS = """
+    () => {
+        var area = document.querySelector(
+            '.msg-form__contenteditable, div[contenteditable="true"][role="textbox"], '
+            + 'div[contenteditable="true"]');
+        return area ? (area.textContent || '') : null;
+    }
+"""
 
-    Буфер обмена пользователя после вставки возвращаем как был: каждое
-    письмо затирало то, что человек скопировал для своих дел.
+
+def _squash(s: str) -> str:
+    """Текст без пробельных символов — для сверки с полем ввода.
+
+    Поле съедает переводы строк (абзацы в нём — это <p>), так что сравнивать
+    с письмом можно только так. По истории 25 из 25 отправленных писем легли
+    в поле ровно этим способом: символ в символ, без переводов строк.
     """
+    return re.sub(r"\s+", "", s or "")
+
+
+def _composer_text(frame: Frame) -> str:
+    try:
+        return frame.evaluate(_COMPOSER_TEXT_JS) or ""
+    except Exception:
+        return ""
+
+
+def _clear_composer(frame: Frame, keyboard) -> bool:
+    """Очищает поле ввода письма. True — поле пустое.
+
+    Сначала как человек — выделить всё и стереть: так правку видит и сам
+    LinkedIn, и черновик сбрасывается. Не вышло — чистим разметку.
+    """
+    try:
+        frame.evaluate("""
+            () => {
+                var area = document.querySelector(
+                    '.msg-form__contenteditable, div[contenteditable="true"]');
+                if (area) area.focus();
+            }
+        """)
+        keyboard.press("Meta+a")
+        keyboard.press("Backspace")
+        time.sleep(0.2)
+        if not _squash(_composer_text(frame)):
+            return True
+        frame.evaluate("""
+            () => {
+                var area = document.querySelector(
+                    '.msg-form__contenteditable, div[contenteditable="true"]');
+                if (!area) return;
+                area.innerHTML = '';
+                area.dispatchEvent(new InputEvent('input', {bubbles: true}));
+            }
+        """)
+    except Exception:
+        pass
+    return not _squash(_composer_text(frame))
+
+
+def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
+    """Вставляет текст через pbcopy + Cmd+V — самый надёжный способ на Mac —
+    и ПРОВЕРЯЕТ, что в поле лёг именно он.
+
+    Буфер обмена общий с пользователем. Скопируй он что-то в ту секунду,
+    что проходит между pbcopy и Cmd+V (пароль из менеджера паролей, личную
+    переписку), — вставилось бы это, а проверялась только длина > 5: чужой
+    текст ушёл бы получателю. Теперь поле сверяется с письмом символ в
+    символ; не совпало — поле очищается, письмо не уходит.
+
+    Буфер пользователя после вставки возвращаем как был, но только если в
+    нём всё ещё наше письмо: успел скопировать своё — не затираем.
+    """
+    keyboard = (page or frame.page).keyboard
     saved_clipboard = _clipboard_read()
     try:
         # Шаг 1: копируем текст в буфер обмена через pbcopy
@@ -180,49 +248,35 @@ def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
         time.sleep(0.3)
 
         # Шаг 3: вставляем через Cmd+V (Mac)
-        if page:
-            page.keyboard.press("Meta+a")   # выделить всё
-            time.sleep(0.1)
-            page.keyboard.press("Meta+v")   # вставить
-        else:
-            frame.page().keyboard.press("Meta+a")
-            time.sleep(0.1)
-            frame.page().keyboard.press("Meta+v")
-
+        keyboard.press("Meta+a")   # выделить всё
+        time.sleep(0.1)
+        keyboard.press("Meta+v")   # вставить
         time.sleep(0.5)
 
-        # Проверяем что текст появился
-        length = frame.evaluate("""
-            (function(){
-                var area = document.querySelector(
-                    '.msg-form__contenteditable, ' +
-                    'div[contenteditable="true"][role="textbox"], ' +
-                    'div[contenteditable="true"]'
-                );
-                return area ? (area.textContent || '').trim().length : 0;
-            })()
-        """)
-
-        if length < 5:
-            # Fallback: execCommand
+        if len(_squash(_composer_text(frame))) < 5:
+            # Буфер пустой или не текстовый — вставляем напрямую, без него.
+            # Сначала чистим: остатки вставки встали бы перед письмом.
+            _clear_composer(frame, keyboard)
             frame.evaluate("""
-                (function(text){
+                (text) => {
                     var area = document.querySelector(
-                        '.msg-form__contenteditable, div[contenteditable="true"]'
-                    );
+                        '.msg-form__contenteditable, div[contenteditable="true"]');
                     if (area) { area.focus(); document.execCommand('insertText', false, text); }
-                })
+                }
             """, text)
             time.sleep(0.3)
-            length = frame.evaluate("""
-                (function(){
-                    var area = document.querySelector('.msg-form__contenteditable, div[contenteditable="true"]');
-                    return area ? (area.textContent || '').trim().length : 0;
-                })()
-            """)
 
-        print(f"   📋 Буфер вставлен: {length} симв.")
-        return length > 5
+        actual = _composer_text(frame)
+        if _squash(actual) != _squash(text):
+            # Что именно легло в поле, не печатаем: это может быть пароль.
+            print(f"   🛑 В поле не тот текст ({len(_squash(actual))} знаков вместо "
+                  f"{len(_squash(text))}) — очищаю поле, письмо не отправляю")
+            if not _clear_composer(frame, keyboard):
+                print("   ⚠️ Поле очистить не удалось")
+            return False
+
+        print(f"   📋 Текст в поле совпал с письмом: {len(actual.strip())} симв.")
+        return True
 
     except Exception as e:
         print(f"   ⚠️ insert_text ошибка: {e}")
@@ -230,11 +284,11 @@ def insert_text_in_frame(frame: Frame, text: str, page: Page = None) -> bool:
     finally:
         # Пустой или нетекстовый буфер (картинка) не трогаем — pbpaste для
         # него отдаёт пустую строку, и запись стёрла бы содержимое.
-        if saved_clipboard:
-            try:
+        try:
+            if saved_clipboard and _squash(_clipboard_read()) == _squash(text):
                 copy_to_clipboard(saved_clipboard)
-            except Exception:
-                pass
+        except Exception:
+            pass
 
 
 
@@ -897,7 +951,13 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
         # Вставляем текст
         ok = insert_text_in_frame(msg_frame, message, page)
         if not ok:
-            return {"success": False, "reason": "Текст не вставился в поле"}
+            # Черновик с резюме не оставляем: при следующей попытке вложение
+            # удвоилось бы, а чат с недописанным текстом висел бы открытым.
+            _remove_attachments(msg_frame)
+            close_all_chats(page)
+            return {"success": False,
+                    "reason": "Текст не вставился в поле (или вставился не тот) — "
+                              "сообщение НЕ отправлено"}
 
         text_len = msg_frame.evaluate("""
             (function(){

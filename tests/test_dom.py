@@ -9,6 +9,7 @@ More открывается, есть ли поле ввода письма.
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -122,6 +123,70 @@ class Composer(_Browser):
         self.page.set_content('<main><div class="msg-form__contenteditable" '
                               'contenteditable="true" role="textbox"></div></main>')
         self.assertTrue(ls._wait_composer(self.page, wait_s=1))
+
+
+COMPOSER = ('<main><div class="msg-form__contenteditable" '
+            'contenteditable="true" role="textbox"></div></main>')
+
+LETTER = ("Hi Jane,\n\nI came across the Business Analyst role and would like to apply.\n\n"
+          "Thank you,\nZukhur")
+
+
+class _PastingKeyboard:
+    """Клавиатура, у которой Cmd+V вставляет то, что лежит «в буфере».
+
+    Настоящий системный буфер в тестах не трогаем, а в headless Chromium
+    Cmd+V всё равно ничего не вставляет — поэтому вставку делаем сами.
+    """
+
+    def __init__(self, page, clipboard: str):
+        self.page, self.clipboard = page, clipboard
+
+    def press(self, key):
+        if key == "Meta+v":
+            if self.clipboard:
+                self.page.evaluate("t => document.execCommand('insertText', false, t)",
+                                   self.clipboard)
+        else:
+            self.page.keyboard.press(key)
+
+
+class _PageWithClipboard:
+    def __init__(self, page, clipboard):
+        self.keyboard = _PastingKeyboard(page, clipboard)
+
+
+@mock.patch.object(ls, "copy_to_clipboard", lambda *_: None)
+@mock.patch.object(ls, "_clipboard_read", lambda: "")
+@mock.patch.object(ls.time, "sleep", lambda *_: None)
+class PasteCheck(_Browser):
+    @staticmethod
+    def _squash(s):
+        return "".join((s or "").split())
+
+    def _insert(self, clipboard):
+        self.page.set_content(COMPOSER)
+        ok = ls.insert_text_in_frame(self.page.main_frame, LETTER,
+                                     _PageWithClipboard(self.page, clipboard))
+        text = self.page.evaluate(
+            "document.querySelector('.msg-form__contenteditable').textContent")
+        return ok, self._squash(text)
+
+    def test_letter_pasted(self):
+        ok, text = self._insert(LETTER)
+        self.assertTrue(ok)
+        self.assertEqual(text, self._squash(LETTER))
+
+    def test_foreign_clipboard_is_not_sent_and_is_wiped(self):
+        # пользователь успел скопировать пароль между pbcopy и Cmd+V
+        ok, text = self._insert("correct-horse-battery-staple")
+        self.assertFalse(ok)
+        self.assertEqual(text, "")      # в поле ничего не осталось
+
+    def test_empty_clipboard_falls_back_to_direct_insert(self):
+        ok, text = self._insert("")
+        self.assertTrue(ok)
+        self.assertEqual(text, self._squash(LETTER))
 
 
 if __name__ == "__main__":
