@@ -369,8 +369,12 @@ def main():
     # последняя попытка упёрлась в окончательную причину (нет ссылки
     # приглашения и т.п.) — иначе они съедают слот в каждом прогоне.
     sent_urls = messaged_urls | pending_urls | final_failed
-    print(f"📋 Написано сообщений: {len(messaged_urls)} | ожидают принятия connect: "
-          f"{len(pending_urls)} | не трогаем (окончательный отказ): {len(final_failed)}\n")
+    # pending_urls — все, кому когда-либо уходило приглашение (им заново не
+    # шлём), а ждут принятия из них только те, кто ещё не получил письма и
+    # не снят с очереди: печатаем именно это число.
+    print(f"📋 Написано сообщений: {len(messaged_urls)} | ждут принятия приглашения: "
+          f"{len(get_pending_connect_records())} | не трогаем (окончательный отказ): "
+          f"{len(final_failed)}\n")
 
     with sync_playwright() as playwright:
         browser, context = get_browser_context(playwright)

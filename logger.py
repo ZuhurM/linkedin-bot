@@ -192,11 +192,14 @@ def print_summary():
         return
     today_actions = get_today_count()
     messaged = len(get_messaged_urls())
-    pending = len(get_pending_connect_urls())
+    # Настоящая очередь, а не «кому когда-либо уходило приглашение»: там же
+    # сидели и те, кто давно принял и получил письмо, и снятые с очереди —
+    # 28.09 печаталось 97 при очереди в 56.
+    pending = len(get_pending_connect_records())
     print(f"\n📊 Статистика:")
     print(f"   Сегодня доставлено сообщений: {today_actions}")
     print(f"   Всего доставлено сообщений: {messaged}")
-    print(f"   Ожидают принятия connect (сообщение не отправлено): {pending}")
+    print(f"   Ждут принятия приглашения: {pending}")
     print(f"   Лог сохранён в: {LOG_FILE}")
 
 def get_pending_connect_records() -> list:

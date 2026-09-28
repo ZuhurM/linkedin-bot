@@ -477,6 +477,25 @@ class LogAndState(unittest.TestCase):
         # окончательный отказ — не повторять; таймаут — повторить
         self.assertEqual(logger.get_final_failure_urls(), {"https://www.linkedin.com/in/p3/"})
 
+    def test_summary_counts_real_queue(self):
+        # «ждут принятия» — без тех, кто уже получил письмо или снят с очереди
+        import contextlib, io
+        logger.init_log()
+        job = {"company": "Acme", "title": "BA", "url": "https://x/jobs/view/1/"}
+        def log(n, status, reason, action):
+            logger.write_log(dict(job, recruiter_name=f"P {n}",
+                                  recruiter_url=f"https://www.linkedin.com/in/p{n}/"),
+                             "m", status, reason, action)
+        log(1, True, "Pending", "connect")                  # ждёт
+        log(2, True, "Pending", "connect")
+        log(2, True, "sent", "message")                     # принял, письмо ушло
+        log(3, True, "Pending", "connect")
+        log(3, True, "Вакансия закрыта", "closed")          # снят с очереди
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            logger.print_summary()
+        self.assertIn("Ждут принятия приглашения: 1\n", out.getvalue())
+
     def test_final_failures_are_precise_and_expire(self):
         logger.init_log()
         today = datetime.now().strftime("%Y-%m-%d")
