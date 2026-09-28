@@ -210,7 +210,7 @@ def get_pending_connect_records() -> list:
         return []
     messaged = get_messaged_urls()
     closed = get_closed_urls()
-    best = {}
+    best, invited = {}, {}
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             url = row.get("recruiter_url", "")
@@ -219,6 +219,8 @@ def get_pending_connect_records() -> list:
             status = row.get("status", "")
             if not (status.startswith("🤝") or status.startswith("⏸")):
                 continue
+            # дата самого первого приглашения: лог идёт по времени
+            invited.setdefault(url, row.get("date", ""))
             # более поздняя запись перетирает раннюю; текст письма берём
             # из той, где он вообще есть
             prev = best.get(url)
@@ -237,6 +239,8 @@ def get_pending_connect_records() -> list:
                 "contact_type": (row.get("contact_type") or (prev or {}).get("contact_type") or ""),
                 "direction": (row.get("direction") or (prev or {}).get("direction") or ""),
             }
+    for url, rec in best.items():
+        rec["invited"] = invited.get(url, "")
     return list(best.values())
 
 def get_connects_last_week() -> int:

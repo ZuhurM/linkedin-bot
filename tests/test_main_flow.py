@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -142,6 +143,34 @@ class FailStreak(MainFlow):
                                      results=[fail] * 7)
         self.assertEqual(len(sent), main.MAX_FAIL_STREAK)
         self.assertIn("неудач подряд", out)
+
+
+class FollowUpSchedule(unittest.TestCase):
+    TODAY = main.date(2026, 9, 28)
+
+    def rec(self, days_ago):
+        return {"invited": (self.TODAY - timedelta(days=days_ago)).isoformat()}
+
+    def test_schedule(self):
+        due = lambda d: main.due_for_check(self.rec(d), self.TODAY)
+        for d in (0, 1, 12, 20):
+            self.assertTrue(due(d), d)              # первые три недели — каждый прогон
+        self.assertEqual([d for d in range(21, 60) if due(d)],
+                         [21, 28, 35, 42, 49, 56])  # дальше — раз в неделю
+        for d in (60, 90, 400):
+            self.assertFalse(due(d), d)             # потом — не проверяем
+        self.assertTrue(main.due_for_check({}, self.TODAY))   # без даты — как раньше
+
+    def test_resting_invites_are_not_visited(self):
+        # у всех приглашения старые и сегодня не их день: на профили не ходим
+        old = [dict(url=f"https://www.linkedin.com/in/o{n}/", name=f"Old Person{n}",
+                    job_title="Business Analyst", invited="2026-08-01") for n in range(5)]
+        page = mock.Mock()
+        with mock.patch.object(main, "get_pending_connect_records", return_value=old), \
+             mock.patch.object(main, "date", mock.Mock(today=lambda: self.TODAY,
+                                                       fromisoformat=main.date.fromisoformat)):
+            self.assertEqual(main.follow_up_accepted(page, 10, set(), None), (0, 0))
+        page.goto.assert_not_called()
 
 
 if __name__ == "__main__":

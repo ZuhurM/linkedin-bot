@@ -471,6 +471,9 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.get_connects_last_week(), 1)
         recs = {r["url"]: r for r in logger.get_pending_connect_records()}
         self.assertEqual(recs["https://www.linkedin.com/in/p1/"]["contact_type"], "recruiter")
+        # дата приглашения — от неё зависит, как часто проверять принятие
+        self.assertEqual(recs["https://www.linkedin.com/in/p1/"]["invited"],
+                         datetime.now().strftime("%Y-%m-%d"))
         # окончательный отказ — не повторять; таймаут — повторить
         self.assertEqual(logger.get_final_failure_urls(), {"https://www.linkedin.com/in/p3/"})
 

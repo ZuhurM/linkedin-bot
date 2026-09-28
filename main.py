@@ -4,7 +4,7 @@ import os
 import sys
 import time, random
 from itertools import zip_longest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -81,6 +81,29 @@ def job_status(page, job_url: str, title: str, company: str,
     return dict(fit, closed=False)
 
 
+# Проверка принятия — это заход на профиль, и дожим обходил всю очередь
+# каждый прогон: больше всего просмотров профилей за прогон шло именно на
+# него. По логу на 28.09 все 27 принявших приняли за 1–12 дней, половина —
+# на следующий день, позже 12 дней — никто. Поэтому 21 день проверяем
+# каждый прогон, дальше — раз в неделю, после 60 дней — не проверяем:
+# вакансия к тому времени почти наверняка закрыта.
+FOLLOW_UP_DAILY_DAYS = 21
+FOLLOW_UP_GIVE_UP_DAYS = 60
+
+
+def due_for_check(rec: dict, today: date) -> bool:
+    """Проверять ли сегодня, принял ли человек приглашение."""
+    try:
+        age = (today - date.fromisoformat(rec.get("invited", ""))).days
+    except ValueError:
+        return True                 # дату не знаем — проверяем, как раньше
+    if age < FOLLOW_UP_DAILY_DAYS:
+        return True
+    if age >= FOLLOW_UP_GIVE_UP_DAYS:
+        return False
+    return age % 7 == 0             # у каждого свой день недели — нагрузка ровная
+
+
 def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tuple:
     """Пишет тем, кто ПРИНЯЛ наш запрос в контакты.
 
@@ -105,10 +128,15 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
               f"не по текущему направлению:")
         for r in skipped:
             print(f"     • {r['name'][:26]:28} — {r.get('job_title','')[:44]}")
+    today = date.today()
+    resting = [r for r in records if not due_for_check(r, today)]
+    records = [r for r in records if due_for_check(r, today)]
     if not records:
         return 0, 0
 
-    print(f"\n🤝 Проверяю принятые приглашения ({len(records)} в очереди)...")
+    print(f"\n🤝 Проверяю принятые приглашения ({len(records)} в очереди"
+          + (f", ещё {len(resting)} старше {FOLLOW_UP_DAILY_DAYS} дней — "
+             f"их раз в неделю" if resting else "") + ")...")
     delivered = 0        # доставленные письма — из них складывается лимит
     tried = 0            # все попытки — предохранитель от зацикливания
 
