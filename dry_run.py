@@ -11,18 +11,19 @@ import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-from config import COOKIES_FILE, DIRECTIONS, direction_of
+from config import COOKIES_FILE, DIRECTIONS
 from linkedin_search import (
     get_browser_context, login, load_cookies, is_logged_in,
     collect_all_jobs, get_recruiters_from_job, find_company_contacts,
 )
 from message_gen import (
-    generate_message, generate_referral_message, score_job_relevance,
-    first_name_of, assess_fit,
+    generate_message, generate_referral_message, first_name_of, assess_fit,
 )
 from logger import get_messaged_urls, get_pending_connect_urls
+# Отбор вакансий — тот же, что в настоящем прогоне: иначе сухой прогон
+# показывает вакансии, которых бот не коснулся бы.
+from main import select_jobs
 
-JOBS_TO_SHOW = int(sys.argv[1]) if len(sys.argv) > 1 else 4
 OUT_FILE = Path("dry_run_output.txt")
 
 _buf = []
@@ -42,6 +43,9 @@ def show_block(title, body):
 
 
 def main():
+    # Аргумент разбираем здесь, а не при импорте: импорт модуля с чужими
+    # аргументами (например, из тестов) падал на int('discover').
+    jobs_to_show = int(sys.argv[1]) if len(sys.argv) > 1 else 4
     already = get_messaged_urls() | get_pending_connect_urls()
 
     out("=" * 72)
@@ -59,14 +63,12 @@ def main():
         else:
             login(page, context)
 
-        jobs = collect_all_jobs(page, max_per_query=15)
+        jobs = select_jobs(collect_all_jobs(page, max_per_query=40))[:jobs_to_show]
         if not jobs:
-            out("Вакансии не найдены.")
+            out("Новых вакансий для обхода нет.")
             browser.close()
             return
-
-        jobs = score_job_relevance(jobs)[:JOBS_TO_SHOW]
-        out(f"\nБерём топ-{len(jobs)} вакансий по релевантности.\n")
+        out(f"\nБерём первые {len(jobs)} — в том порядке, в каком их обошёл бы прогон.\n")
 
         for n, job in enumerate(jobs, 1):
             out()
@@ -84,7 +86,7 @@ def main():
                 out("→ вакансия закрыта (No longer accepting applications), бот её пропустит")
                 continue
             # Направление задаёт резюме, питч и критерии проверки
-            d = DIRECTIONS[direction_of(job["title"]) or "ba"]
+            d = DIRECTIONS[job["direction"]]
             out(f"направление: {d['role']} (резюме {d['cv']})")
             fit = assess_fit(job["title"], job["company"], desc, d["pitch"], d["role"])
             out(f"соответствие опыту: {fit['verdict']} — {fit['reason']}")

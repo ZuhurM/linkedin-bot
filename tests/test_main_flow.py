@@ -145,6 +145,35 @@ class FailStreak(MainFlow):
         self.assertIn("неудач подряд", out)
 
 
+class JobSelection(MainFlow):
+    def test_filters_and_interleaves_directions(self):
+        def job(n, title, company="Acme", location="Dubai (On-site)"):
+            return {"url": f"https://www.linkedin.com/jobs/view/{n}/", "title": title,
+                    "company": company, "location": location}
+        found = [
+            job(1, "Business Analyst"),
+            job(2, "Sales Manager"),                              # не по направлению
+            job(3, "Project Manager", company="AECOM"),           # стройка
+            job(4, "Business Analyst", location="Dubai (Remote)"),
+            job(5, "Junior Business Analyst"),                    # ниже уровня
+            job(6, "IT Project Manager"),
+            job(7, "Senior Business Analyst"),                    # уже отработана
+            job(8, "Senior Business Analyst"),
+        ]
+        logger.mark_job("https://www.linkedin.com/jobs/view/7/", "done")
+        with mock.patch.object(main, "score_job_relevance", lambda jobs, *_: jobs), \
+             mock.patch.object(main, "EXCLUDE_REMOTE_JOBS", True), \
+             contextlib.redirect_stdout(io.StringIO()):
+            got = main.select_jobs(found)
+        # направления чередуются: BA, PM, BA
+        self.assertEqual([j["url"].rstrip("/").rsplit("/", 1)[1] for j in got], ["1", "6", "8"])
+        self.assertEqual([j["direction"] for j in got], ["ba", "pm", "ba"])
+
+    def test_dry_run_selects_like_the_real_run(self):
+        import dry_run
+        self.assertIs(dry_run.select_jobs, main.select_jobs)
+
+
 class FollowUpSchedule(unittest.TestCase):
     TODAY = main.date(2026, 9, 28)
 

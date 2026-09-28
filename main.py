@@ -326,6 +326,78 @@ def _close(browser, context):
     browser.close()
 
 
+def select_jobs(all_jobs: list) -> list:
+    """Что из найденного обходить и в каком порядке; печатает, что отсеяно.
+
+    Общая для прогона и сухого прогона (dry_run.py): раньше сухой прогон
+    ранжировал всю выдачу без фильтров и показывал вакансии, которых
+    настоящий прогон не коснулся бы — стройку, remote, junior, уже
+    отработанные.
+
+    Сначала отсев, потом ранжирование: незачем ранжировать чужие
+    направления и вакансии, по которым уже всё сделано. Направление
+    вакансии решает всё дальнейшее: какое резюме приложить, из какого
+    питча писать и с чем сверять требования.
+    """
+    for j in all_jobs:
+        j["direction"] = direction_of(j["title"])
+    off_direction = [j for j in all_jobs if not j["direction"]]
+    jobs = [j for j in all_jobs if j["direction"]]
+    if off_direction:
+        print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
+              f"(например: {off_direction[0]['title'][:44]})")
+    # Стройка, которую не видно по названию: её выдаёт работодатель.
+    blocked_co = [j for j in jobs if is_blocked_company(
+        j.get("company", ""), j["title"], j["direction"])]
+    if blocked_co:
+        jobs = [j for j in jobs if not is_blocked_company(
+            j.get("company", ""), j["title"], j["direction"])]
+        print(f"⏭  Отсеяно строительных компаний: {len(blocked_co)} "
+              f"(например: {blocked_co[0]['company'][:40]})")
+    if EXCLUDE_REMOTE_JOBS:
+        remote = [j for j in jobs if is_remote(j)]
+        jobs = [j for j in jobs if not is_remote(j)]
+        if remote:
+            print(f"⏭  Отсеяно удалённых вакансий: {len(remote)} "
+                  f"(например: {remote[0]['location'][:40]})")
+    # Junior и стажировки — шаг назад: видно по названию, страницу
+    # открывать незачем. Требования вида «1-2 года» ловит assess_fit.
+    below = [j for j in jobs if is_below_level(j["title"])]
+    jobs = [j for j in jobs if not is_below_level(j["title"])]
+    if below:
+        print(f"⏭  Отсеяно ниже уровня (junior, стажировки): {len(below)} "
+              f"(например: {below[0]['title'][:44]})")
+
+    jobs_state = load_jobs_state()
+    skipped, fresh_jobs = {}, []
+    for j in jobs:
+        why = skip_job_reason(j["url"], jobs_state, FIT_RULES_REV)
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+        else:
+            fresh_jobs.append(j)
+    for why, n in skipped.items():
+        print(f"⏭  Пропускаю вакансии ({why}): {n}")
+    if not fresh_jobs:
+        print("✋ Новых вакансий по направлению нет — все уже отработаны.")
+        return []
+
+    # Ранжируем каждое направление отдельно (критерии разные), затем
+    # чередуем: иначе бюджет прогона съест одно направление целиком.
+    print("\n🤖 Оцениваю релевантность через Claude...")
+    by_direction = {}
+    for j in fresh_jobs:
+        by_direction.setdefault(j["direction"], []).append(j)
+    ranked_lists = []
+    for key, group in by_direction.items():
+        d = DIRECTIONS[key]
+        print(f"   {d['role']}: {len(group)}")
+        ranked_lists.append(score_job_relevance(group, d["pitch"], d["role"]))
+    ranked_jobs = [j for row in zip_longest(*ranked_lists) for j in row if j]
+    print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
+    return ranked_jobs
+
+
 def main():
     print("=" * 55)
     print("  🤖 LinkedIn Outreach Bot")
@@ -441,70 +513,13 @@ def main():
             _close(browser, context)
             return
 
-        # Сначала отсев, потом ранжирование: незачем ранжировать чужие
-        # направления и вакансии, по которым уже всё сделано.
-        # Направление вакансии решает всё дальнейшее: какое резюме приложить,
-        # из какого питча писать и с чем сверять требования.
-        for j in all_jobs:
-            j["direction"] = direction_of(j["title"])
-        off_direction = [j for j in all_jobs if not j["direction"]]
-        jobs = [j for j in all_jobs if j["direction"]]
-        if off_direction:
-            print(f"⏭  Отсеяно не по направлению: {len(off_direction)} вакансий "
-                  f"(например: {off_direction[0]['title'][:44]})")
-        # Стройка, которую не видно по названию: её выдаёт работодатель.
-        blocked_co = [j for j in jobs if is_blocked_company(
-            j.get("company", ""), j["title"], j["direction"])]
-        if blocked_co:
-            jobs = [j for j in jobs if not is_blocked_company(
-                j.get("company", ""), j["title"], j["direction"])]
-            print(f"⏭  Отсеяно строительных компаний: {len(blocked_co)} "
-                  f"(например: {blocked_co[0]['company'][:40]})")
-        if EXCLUDE_REMOTE_JOBS:
-            remote = [j for j in jobs if is_remote(j)]
-            jobs = [j for j in jobs if not is_remote(j)]
-            if remote:
-                print(f"⏭  Отсеяно удалённых вакансий: {len(remote)} "
-                      f"(например: {remote[0]['location'][:40]})")
-        # Junior и стажировки — шаг назад: видно по названию, страницу
-        # открывать незачем. Требования вида «1-2 года» ловит assess_fit.
-        below = [j for j in jobs if is_below_level(j["title"])]
-        jobs = [j for j in jobs if not is_below_level(j["title"])]
-        if below:
-            print(f"⏭  Отсеяно ниже уровня (junior, стажировки): {len(below)} "
-                  f"(например: {below[0]['title'][:44]})")
-
-        jobs_state = load_jobs_state()
-        skipped, fresh_jobs = {}, []
-        for j in jobs:
-            why = skip_job_reason(j["url"], jobs_state, FIT_RULES_REV)
-            if why:
-                skipped[why] = skipped.get(why, 0) + 1
-            else:
-                fresh_jobs.append(j)
-        for why, n in skipped.items():
-            print(f"⏭  Пропускаю вакансии ({why}): {n}")
-        if not fresh_jobs:
-            print("✋ Новых вакансий по направлению нет — все уже отработаны.")
+        ranked_jobs = select_jobs(all_jobs)
+        if not ranked_jobs:
             _close(browser, context)
             print("\n" + "=" * 55)
             print_summary()
             print("=" * 55)
             return
-
-        # Ранжируем каждое направление отдельно (критерии разные), затем
-        # чередуем: иначе бюджет прогона съест одно направление целиком.
-        print("\n🤖 Оцениваю релевантность через Claude...")
-        by_direction = {}
-        for j in fresh_jobs:
-            by_direction.setdefault(j["direction"], []).append(j)
-        ranked_lists = []
-        for key, group in by_direction.items():
-            d = DIRECTIONS[key]
-            print(f"   {d['role']}: {len(group)}")
-            ranked_lists.append(score_job_relevance(group, d["pitch"], d["role"]))
-        ranked_jobs = [j for row in zip_longest(*ranked_lists) for j in row if j]
-        print(f"🎯 К обработке подходит: {len(ranked_jobs)}")
 
         messages_sent = 0               # доставленные сообщения — против дневного лимита
         actions = follow_up_tries       # любые обращения — против потолка прогона;
