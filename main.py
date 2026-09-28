@@ -248,30 +248,40 @@ def acquire_lock():
 
 
 class _Tee:
-    """Дублирует вывод прогона в файл runs/<дата_время>.log.
+    """Дублирует поток вывода в файл runs/<дата_время>.log.
 
     Без этого вывод жил только в терминале: один раз прогон пришлось
     разбирать вслепую, потому что его вывод потерялся при остановке.
     """
 
-    def __init__(self, path: str):
-        self.file = open(path, "a", encoding="utf-8")
-        self.stdout = sys.stdout
+    def __init__(self, file, stream):
+        self.file = file
+        self.stream = stream
 
     def write(self, s: str):
-        self.stdout.write(s)
+        self.stream.write(s)
         self.file.write(s)
         self.file.flush()
 
     def flush(self):
-        self.stdout.flush()
+        self.stream.flush()
         self.file.flush()
+
+    def __getattr__(self, name):
+        # fileno, isatty, encoding и прочее — от настоящего потока:
+        # библиотеки (Playwright в том числе) спрашивают их у sys.stderr.
+        return getattr(self.stream, name)
 
 
 def _start_run_log() -> str:
     os.makedirs("runs", exist_ok=True)
     path = f"runs/{datetime.now():%Y-%m-%d_%H-%M}.log"
-    sys.stdout = _Tee(path)
+    log = open(path, "a", encoding="utf-8")
+    sys.stdout = _Tee(log, sys.stdout)
+    # И поток ошибок: трассировка падения идёт в stderr и раньше в лог не
+    # попадала. А фоновый прогон пишет терминал в никуда — упавший бот
+    # оставлял лог, оборванный на полуслове, без единой строки о причине.
+    sys.stderr = _Tee(log, sys.stderr)
     return path
 
 

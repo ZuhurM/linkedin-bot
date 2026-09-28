@@ -556,6 +556,31 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.get_today_count(), 0)         # закрытие — не письмо
 
 
+class RunLog(unittest.TestCase):
+    def test_crash_traceback_lands_in_run_log(self):
+        # фоновый прогон пишет терминал в никуда — причина падения должна
+        # остаться в runs/*.log
+        import subprocess
+        root = Path(__file__).resolve().parent.parent
+        tmp = tempfile.mkdtemp()
+        try:
+            code = (f"import sys; sys.path.insert(0, {str(root)!r})\n"
+                    "import main\n"
+                    "main._start_run_log()\n"
+                    "print('до падения')\n"
+                    "raise RuntimeError('падение посреди прогона')\n")
+            subprocess.run([sys.executable, "-c", code], cwd=tmp,
+                           capture_output=True, timeout=60)
+            logs = list(Path(tmp, "runs").glob("*.log"))
+            self.assertEqual(len(logs), 1)
+            text = logs[0].read_text(encoding="utf-8")
+            self.assertIn("до падения", text)
+            self.assertIn("Traceback", text)
+            self.assertIn("RuntimeError: падение посреди прогона", text)
+        finally:
+            shutil.rmtree(tmp)
+
+
 class FitCheck(unittest.TestCase):
     def test_parse(self):
         from message_gen import _parse_fit
