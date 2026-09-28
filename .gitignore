@@ -8,6 +8,8 @@ do_not_contact.txt
 log.csv
 log.csv.bak
 jobs_state.json
+jobs_state.json.broken-*
+*.tmp
 bot.lock
 runs/
 dry_run_output.txt

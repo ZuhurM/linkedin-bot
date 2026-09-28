@@ -1,3 +1,4 @@
+import os
 import re
 import time, random, json
 from pathlib import Path
@@ -12,16 +13,24 @@ def human_delay(min_s=1.5, max_s=4.0):
 
 
 def save_cookies(context):
-    cookies = context.cookies()
-    Path(COOKIES_FILE).write_text(json.dumps(cookies))
+    # Через временный файл: запись с обнулением, прерванная посреди,
+    # оставила бы битый JSON, и следующий запуск падал бы ещё до входа.
+    tmp = Path(COOKIES_FILE + ".tmp")
+    tmp.write_text(json.dumps(context.cookies()))
+    os.replace(tmp, COOKIES_FILE)
     print("🍪 Cookies сохранены")
 
 
 def load_cookies(context):
-    if Path(COOKIES_FILE).exists():
+    if not Path(COOKIES_FILE).exists():
+        return False
+    try:
         context.add_cookies(json.loads(Path(COOKIES_FILE).read_text()))
         return True
-    return False
+    except ValueError:
+        # Битый файл — как будто его нет: дальше обычный вход.
+        print("   ⚠️ Файл cookies повреждён — вхожу заново")
+        return False
 
 
 def login(page, context):

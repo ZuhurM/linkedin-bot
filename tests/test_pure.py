@@ -510,6 +510,24 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/4/", st), "")
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/9/", st), "")
 
+    def test_state_write_is_atomic(self):
+        logger.mark_job("https://x/jobs/view/1/", "done", "BA", "Acme")
+        before = logger.load_jobs_state()
+        # запись, оборвавшаяся посреди, не должна портить то, что уже лежит
+        with self.assertRaises(TypeError):
+            logger._save_jobs_state({"https://x/jobs/view/2/": {"bad": object()}})
+        self.assertEqual(logger.load_jobs_state(), before)
+        self.assertFalse(os.path.exists(logger.JOBS_STATE_FILE + ".tmp"))
+
+    def test_corrupted_state_is_set_aside(self):
+        with open(logger.JOBS_STATE_FILE, "w", encoding="utf-8") as f:
+            f.write('{"https://x/jobs/view/1/": {"status": "do')     # оборвано
+        self.assertEqual(logger.load_jobs_state(), {})
+        broken = [p for p in os.listdir(self.dir) if ".broken-" in p]
+        self.assertEqual(len(broken), 1)                   # не затёрт — отложен
+        logger.mark_job("https://x/jobs/view/2/", "done", "BA", "Beta")
+        self.assertIn("https://x/jobs/view/2/", logger.load_jobs_state())
+
     def test_fit_rules_version(self):
         url = "https://x/jobs/view/12/"
         logger.set_job_fit(url, "fit", "подходит", "Junior BA", "Acme", rev=1)

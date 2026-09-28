@@ -288,7 +288,17 @@ def load_jobs_state() -> dict:
     try:
         with open(JOBS_STATE_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError:
+        # Раньше повреждённый файл молча считался пустым, и первая же
+        # запись затирала им всю память о вакансиях. Откладываем его в
+        # сторону — вдруг пригодится — и говорим об этом вслух.
+        broken = f"{JOBS_STATE_FILE}.broken-{datetime.now():%Y%m%d-%H%M%S}"
+        os.replace(JOBS_STATE_FILE, broken)
+        print(f"   ⚠️ Память вакансий повреждена — отложена в {broken}, "
+              f"начинаю с пустой (писать повторно это не заставит: кому уже "
+              f"писали, знает log.csv)")
         return {}
 
 
@@ -312,8 +322,23 @@ def mark_job(url: str, status: str, title: str = "", company: str = ""):
 
 
 def _save_jobs_state(state: dict):
-    with open(JOBS_STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=1)
+    _atomic_write(JOBS_STATE_FILE, json.dumps(state, ensure_ascii=False, indent=1))
+
+
+def _atomic_write(path: str, text: str):
+    """Пишет файл целиком или не трогает вовсе.
+
+    open(..., "w") сначала обнуляет файл, и остановка посреди записи
+    (pkill -9 — штатная остановка из README) оставляла бы половину JSON:
+    память о вакансиях переписывается десятки раз за прогон. Пишем рядом
+    во временный файл и подменяем одним вызовом — os.replace атомарен.
+    """
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def set_job_fit(url: str, verdict: str, reason: str, title: str = "",
