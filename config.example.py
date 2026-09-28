@@ -136,8 +136,11 @@ MY_LINKEDIN_URL = "https://linkedin.com/in/zuhur-mirzomamadov/"
 # У каждого направления своё резюме, свой питч и свой фильтр названий.
 # Вакансия, письмо и вложение должны совпадать: резюме Business Analyst на
 # вакансию Project Manager (и наоборот) — это отклик мимо.
+# Сверка — целыми словами (см. _has_word), поэтому формы, которые раньше
+# ловились подстрокой, перечислены явно: "engineering" раньше сидел внутри
+# "engineer".
 _COMMON_BLOCK = [
-    "engineer", "developer", "designer", "architect", "sales",
+    "engineer", "engineering", "developer", "designer", "architect", "sales",
     "account manager", "marketing manager", "recruiter", "accountant",
     "auditor", "trader", "product manager", "product owner",
     # Секретарские роли. 28.09 «Executive Assistant & Project Manager to
@@ -211,7 +214,8 @@ DIRECTIONS = {
         # у компаний, которых в списке нет.
         "block_companies": [
             "aecom", "parsons", "ghd", "wsp", "jacobs", "worley", "arcadis",
-            "atkins", "adnoc", "hill international", "turner & townsend",
+            "atkins", "atkinsréalis", "atkinsrealis",  # новое имя Atkins с 2023
+            "adnoc", "hill international", "turner & townsend",
             "mace", "dar al-handasah", "khatib", "danube",
             "larsen", "toubro", "kbr",
             "construction", "contracting", "contractors", "engineering",
@@ -261,6 +265,22 @@ IT_TITLE_PATTERN = (
 )
 
 
+def _has_word(text: str, word: str) -> bool:
+    """Есть ли в тексте слово (или фраза) целиком — с окончанием -s/-es.
+
+    Чёрные списки сверяются только так, не подстрокой: "mace" сидит внутри
+    "pharmaceuticals", "sales" — внутри "salesforce", "architect" — внутри
+    "architecture". Подстрокой фильтр компаний отсеивал любую фармкомпанию
+    (Julphar Pharmaceuticals, Hikma), а фильтр названий — "Salesforce
+    Business Analyst" и "Enterprise Architecture Project Manager".
+
+    Списки нужных названий (target) по-прежнему сверяются подстрокой: там
+    это и нужно — «Senior Project Manager» должен подходить сам.
+    """
+    import re
+    return bool(re.search(rf"\b{re.escape(word)}(?:s|es)?\b", text))
+
+
 def is_blocked_company(company: str, title: str = "", direction: str = "") -> bool:
     """True, если работодатель строит и название не выдаёт айтишную роль.
 
@@ -273,7 +293,7 @@ def is_blocked_company(company: str, title: str = "", direction: str = "") -> bo
     if not blocked:
         return False
     c = (company or "").lower()
-    if not any(b in c for b in blocked):
+    if not any(_has_word(c, b) for b in blocked):
         return False
     return not re.search(IT_TITLE_PATTERN, (title or "").lower())
 
@@ -287,7 +307,7 @@ def direction_of(title: str) -> str:
     import re
     t = (title or "").lower()
     for key, d in DIRECTIONS.items():
-        if any(b in t for b in d["block"]):
+        if any(_has_word(t, b) for b in d["block"]):
             continue
         if any(k in t for k in d["target"]):
             return key

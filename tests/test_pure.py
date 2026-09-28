@@ -332,6 +332,16 @@ class Direction(unittest.TestCase):
                       "Project Manager Fabrication",
                       "Project Manager (Campus Development)"):
             self.assertEqual(direction_of(title), "", title)
+        # чёрный список — целыми словами: "sales" внутри "salesforce",
+        # "architect" внутри "architecture", "mep" внутри "timepieces"
+        self.assertEqual(direction_of("Salesforce Business Analyst"), "ba")
+        self.assertEqual(direction_of("Salesforce Project Manager"), "pm")
+        self.assertEqual(direction_of("Enterprise Architecture Project Manager"), "pm")
+        self.assertEqual(direction_of("Project Manager - Timepieces"), "pm")
+        # ...а сами слова и их формы по-прежнему отсекаются
+        for title in ("Sales Manager", "Solution Architect", "Engineering Project Manager",
+                      "Constructions Project Manager", "Senior Developers Lead"):
+            self.assertEqual(direction_of(title), "", title)
         # стройка и инженерия в ОАЭ — самые частые «Project Manager»
         for title in ("Project Manager - Construction", "Civil Project Manager",
                       "Project Manager (MEP)", "Product Manager", "Sales Manager"):
@@ -375,8 +385,14 @@ class Direction(unittest.TestCase):
                                ("Wasael Property Management", "Senior Project Manager"),
                                ("Danube Group", "Project Manager"),
                                ("Larsen & Toubro", "Project Manager"),
-                               ("KBR, Inc.", "PMC Project Manager")):
+                               ("KBR, Inc.", "PMC Project Manager"),
+                               ("AtkinsRéalis", "Project Manager"),
+                               ("ABC Constructions LLC", "Project Manager"),
+                               ("Mace Group", "Project Manager")):
             self.assertTrue(is_blocked_company(company, title, "pm"), company)
+        # целыми словами: "mace" внутри "pharmaceuticals" — не Mace
+        for company in ("Julphar Pharmaceuticals", "Hikma Pharmaceuticals"):
+            self.assertFalse(is_blocked_company(company, "Project Manager", "pm"), company)
         # у тех же компаний есть свои IT-подразделения — такие вакансии берём
         for company, title in (("ADNOC Group", "Digital Project Manager"),
                                ("AECOM", "IT Project Manager"),
