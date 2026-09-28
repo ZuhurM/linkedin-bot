@@ -373,7 +373,7 @@ MAX_CONNECTS_PER_WEEK = 80
 MIN_DELAY_SECONDS    = 40
 MAX_DELAY_SECONDS    = 100
 WORK_HOURS_START     = 9
-WORK_HOURS_END       = 23   # расширено для теста
+WORK_HOURS_END       = 23   # окно запуска 9:00–23:00 по часам Mac
 
 # --- Файлы ---
 LOG_FILE      = "log.csv"
