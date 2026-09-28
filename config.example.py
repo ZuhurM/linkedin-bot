@@ -353,8 +353,11 @@ def matches_peer_profile(text: str, direction: str = "ba") -> bool:
     d = DIRECTIONS.get(direction) or DIRECTIONS["ba"]
     if any(k in t for k in d["target"]):
         return True
+    # Аббревиатура — та же, что для названий вакансий (DIRECTIONS["abbr"]):
+    # раньше здесь было вшито только "BA", и коллега с «Senior PM» в
+    # заголовке для PM-вакансии не узнавался.
     import re
-    return direction == "ba" and bool(re.search(r"\bba\b", t))
+    return bool(d.get("abbr") and re.search(d["abbr"], t))
 
 # --- Лимиты ---
 # Считаются ТОЛЬКО доставленные сообщения. Connect-запросы сюда не входят.

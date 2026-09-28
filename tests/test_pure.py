@@ -355,6 +355,10 @@ class Direction(unittest.TestCase):
         self.assertFalse(matches_peer_profile("Senior Business Analyst at X", "pm"))
         self.assertTrue(matches_peer_profile("Project Manager, delivery", "pm"))
         self.assertFalse(matches_peer_profile("Project Manager, delivery", "ba"))
+        # аббревиатура направления — и для заголовков коллег
+        self.assertTrue(matches_peer_profile("Senior PM | Fintech", "pm"))
+        self.assertFalse(matches_peer_profile("Senior PM | Fintech", "ba"))
+        self.assertFalse(matches_peer_profile("PMP certified trainer", "pm"))
 
     def test_remote(self):
         from main import is_remote
