@@ -140,6 +140,12 @@ _COMMON_BLOCK = [
     "engineer", "developer", "designer", "architect", "sales",
     "account manager", "marketing manager", "recruiter", "accountant",
     "auditor", "trader", "product manager", "product owner",
+    # Секретарские роли. 28.09 «Executive Assistant & Project Manager to
+    # Chief Executive Officer» прошла в PM по слову в названии, и мы зря
+    # отправили туда приглашение: работа там — расписание и переписка CEO.
+    # Фраза целиком, а не "executive": «Executive Project Manager» — нормальная
+    # senior-вакансия, её терять незачем.
+    "executive assistant", "personal assistant", "secretary",
 ]
 
 DIRECTIONS = {
@@ -191,6 +197,10 @@ DIRECTIONS = {
             "construction", "civil", "mep", "hvac", "epc", "fit-out", "fitout",
             "interior", "structural", "marine", "site manager", "facade",
             "landscape", "oil & gas", "oil and gas",
+            # Дошли до проверки опыта 28.09 и отсеялись там: стройка, которую
+            # не выдаёт ни остальной список, ни работодатель (университет,
+            # кадровое агентство).
+            "high rise", "high-rise", "fabrication", "campus development",
         ],
         # Сужение запроса (24.09) стройку убавило, но не убрало: 25.09 до
         # проверки опыта дошли одиннадцать таких вакансий, и все отсеялись.
@@ -203,6 +213,7 @@ DIRECTIONS = {
             "aecom", "parsons", "ghd", "wsp", "jacobs", "worley", "arcadis",
             "atkins", "adnoc", "hill international", "turner & townsend",
             "mace", "dar al-handasah", "khatib", "danube",
+            "larsen", "toubro", "kbr",
             "construction", "contracting", "contractors", "engineering",
             "properties", "property", "real estate", "developers",
             "builders", "interiors", "infrastructure",

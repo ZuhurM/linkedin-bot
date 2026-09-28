@@ -175,6 +175,17 @@ class Direction(unittest.TestCase):
         # "pm" внутри других слов не считается
         for title in ("PMP Certified Trainer", "Shift Lead 9am-5pm"):
             self.assertEqual(direction_of(title), "", title)
+        # секретарские роли — мимо обоих направлений (28.09 такая прошла в PM)
+        for title in ("Executive Assistant & Project Manager to Chief Executive Officer",
+                      "Personal Assistant / Business Analyst", "Secretary - Projects"):
+            self.assertEqual(direction_of(title), "", title)
+        # ...но фраза целиком: "Executive Project Manager" — нормальная вакансия
+        self.assertEqual(direction_of("Executive Project Manager"), "pm")
+        # стройка, которую не выдаёт работодатель
+        for title in ("Senior Project Manager- High Rise Projects",
+                      "Project Manager Fabrication",
+                      "Project Manager (Campus Development)"):
+            self.assertEqual(direction_of(title), "", title)
         # стройка и инженерия в ОАЭ — самые частые «Project Manager»
         for title in ("Project Manager - Construction", "Civil Project Manager",
                       "Project Manager (MEP)", "Product Manager", "Sales Manager"):
@@ -216,7 +227,9 @@ class Direction(unittest.TestCase):
                                ("ADNOC Group", "PROJECT MANAGER"),
                                ("AECOM", "Assistant Project Manager (Urbanism + Planning)"),
                                ("Wasael Property Management", "Senior Project Manager"),
-                               ("Danube Group", "Project Manager")):
+                               ("Danube Group", "Project Manager"),
+                               ("Larsen & Toubro", "Project Manager"),
+                               ("KBR, Inc.", "PMC Project Manager")):
             self.assertTrue(is_blocked_company(company, title, "pm"), company)
         # у тех же компаний есть свои IT-подразделения — такие вакансии берём
         for company, title in (("ADNOC Group", "Digital Project Manager"),
