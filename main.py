@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import fcntl
+import json
 import os
 import sys
 import time, random
@@ -252,6 +253,37 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
     return delivered, tried
 
 
+CONVOS_STATE_FILE = "convos_state.json"
+
+
+def conversations_look_complete(count: int) -> bool:
+    """Собран ли список переписок целиком — по сравнению с прошлым разом.
+
+    Переписок со временем только прибавляется: 20–28.09 бот находил
+    463–485 диалогов, а 03.10 — 84. Mac уснул посреди сбора, список
+    оборвался, но бот принял его за полный: сбоем считался только пустой.
+    А по этому списку отсекаются люди, с которыми переписка уже есть, —
+    защита от повторных писем молча слабела на 400 имён.
+
+    Меньше 90% от прошлого удачного сбора — сбой. Удачный сбор
+    запоминается, так что медленная убыль (архив пары переписок) проходит.
+    """
+    try:
+        prev = int(json.loads(Path(CONVOS_STATE_FILE).read_text())["count"])
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        prev = 0
+    if prev and count < prev * 0.9:
+        print(f"   ⚠️ Диалогов {count}, а в прошлый раз было {prev} — список собран "
+              f"не целиком")
+        print(f"   Если ты сам разом архивировал переписки — удали {CONVOS_STATE_FILE}")
+        return False
+    tmp = CONVOS_STATE_FILE + ".tmp"
+    Path(tmp).write_text(json.dumps({"count": count,
+                                     "date": datetime.now().strftime("%Y-%m-%d")}))
+    os.replace(tmp, CONVOS_STATE_FILE)
+    return True
+
+
 LOCK_FILE = "bot.lock"
 _lock_handle = None   # держим открытым всё время работы — иначе замок снимется
 
@@ -469,6 +501,8 @@ def main():
         print("\n💬 Собираю список существующих переписок...")
         known_convos = fetch_conversation_names(page)
         print(f"   найдено диалогов: {len(known_convos)}")
+        if known_convos.ok and not conversations_look_complete(len(known_convos)):
+            known_convos.ok = False
 
         # Без этого списка любая отправка — лотерея: не зная, кому уже
         # писали, бот пишет повторно (так вышло дважды). Лучше не сделать

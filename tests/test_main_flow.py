@@ -69,14 +69,20 @@ class MainFlow(unittest.TestCase):
         os.chdir(self._cwd)
         shutil.rmtree(self.dir)
 
-    def run_main(self, *, connects_week=0, jobs=(), people=(), results=()):
-        """Прогон main() с подменами → (вывод, кому ушли обращения, сбор вакансий)."""
+    def run_main(self, *, connects_week=0, jobs=(), people=(), results=(), convos=None):
+        """Прогон main() с подменами → (вывод, кому ушли обращения, сбор вакансий).
+
+        Подменённый дожим лежит в self.follow_up — проверить, дошло ли до него.
+        """
         sent, queue = [], list(results)
 
         def send(page, url, message, allow_connect=True, cv_path=None):
             sent.append(url)
             return dict(queue.pop(0))
 
+        if convos is None:
+            convos = KnownConversations(names={"someone else entirely"}, ok=True)
+        self.follow_up = mock.Mock(return_value=(0, 0))
         collect = mock.Mock(return_value=[dict(j) for j in jobs])
         patches = {
             "WORK_HOURS_START": 0, "WORK_HOURS_END": 24,
@@ -86,9 +92,8 @@ class MainFlow(unittest.TestCase):
             "_close": lambda *_: None,
             "login": lambda *_: None,
             "is_logged_in": lambda *_: True,
-            "fetch_conversation_names":
-                lambda *_: KnownConversations(names={"someone else entirely"}, ok=True),
-            "follow_up_accepted": lambda *_: (0, 0),
+            "fetch_conversation_names": lambda *_: convos,
+            "follow_up_accepted": self.follow_up,
             "get_connects_last_week": lambda: connects_week,
             "collect_all_jobs": collect,
             "score_job_relevance": lambda jobs, *_: jobs,
@@ -126,6 +131,28 @@ class InviteLimit(MainFlow):
                                      results=[CONNECT, CONNECT, CONNECT])
         self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
         self.assertIn("исчерпан посреди прогона", out)
+
+
+class ConversationList(MainFlow):
+    def test_truncated_list_stops_before_any_outreach(self):
+        # 03.10: Mac уснул посреди сбора — 84 диалога вместо ~480
+        Path("convos_state.json").write_text('{"count": 481}')
+        cut = KnownConversations(names={f"person {i}" for i in range(84)}, ok=True)
+        out, sent, collect = self.run_main(jobs=[_job(1)], people=[_person(1)],
+                                           results=[CONNECT], convos=cut)
+        self.follow_up.assert_not_called()          # ни дожима
+        collect.assert_not_called()                 # ни вакансий
+        self.assertEqual(sent, [])
+        self.assertIn("собран не целиком", out)
+        self.assertIn("прогон остановлен", out)
+
+    def test_count_is_remembered_and_slow_decline_passes(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(main.conversations_look_complete(481))     # первый сбор
+            self.assertFalse(main.conversations_look_complete(84))     # обрыв
+            self.assertTrue(main.conversations_look_complete(470))     # пара в архиве
+            self.assertFalse(main.conversations_look_complete(400))    # от 470 — обрыв
+        self.assertIn('"count": 470', Path(main.CONVOS_STATE_FILE).read_text())
 
 
 class FailStreak(MainFlow):

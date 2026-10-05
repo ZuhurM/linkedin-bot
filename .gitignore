@@ -9,6 +9,7 @@ log.csv
 log.csv.bak
 jobs_state.json
 jobs_state.json.broken-*
+convos_state.json
 *.tmp
 bot.lock
 runs/
