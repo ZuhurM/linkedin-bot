@@ -342,6 +342,16 @@ class Direction(unittest.TestCase):
         for title in ("Sales Manager", "Solution Architect", "Engineering Project Manager",
                       "Constructions Project Manager", "Senior Developers Lead"):
             self.assertEqual(direction_of(title), "", title)
+        # только для граждан ОАЭ — мимо обоих направлений (05.10)
+        for title in ("Business Analyst - Dubai (UAE Nationals only)",
+                      "IT Project Manager (UAE National)",
+                      "Emirati Hire - Strategy Senior Analyst"):
+            self.assertEqual(direction_of(title), "", title)
+        # стройка, дошедшая до проверки 28.09 и 05.10
+        for title in ("Project Manager-Joinery",
+                      "Senior Project Manager (Villa and Residential Units)",
+                      "Project Manager (Facilities & Real Estate)"):
+            self.assertEqual(direction_of(title), "", title)
         # стройка и инженерия в ОАЭ — самые частые «Project Manager»
         for title in ("Project Manager - Construction", "Civil Project Manager",
                       "Project Manager (MEP)", "Product Manager", "Sales Manager"):
@@ -392,8 +402,18 @@ class Direction(unittest.TestCase):
                                ("KBR, Inc.", "PMC Project Manager"),
                                ("AtkinsRéalis", "Project Manager"),
                                ("ABC Constructions LLC", "Project Manager"),
-                               ("Mace Group", "Project Manager")):
+                               ("Mace Group", "Project Manager"),
+                               # 28.09 и 05.10
+                               ("Azizi Developments", "Project Manager"),
+                               ("Arada", "Senior Project Manager - Development"),
+                               ("STRUCTURAL", "Senior Project Manager"),
+                               ("Westinghouse Electric Company", "Senior Project Manager"),
+                               ("TechnipFMC", "Service Project Manager"),
+                               ("Dorsch Holding GmbH - Abu Dhabi", "Senior Project Manager")):
             self.assertTrue(is_blocked_company(company, title, "pm"), company)
+        # "developments" у застройщиков — но не "development" у софтверных фирм
+        self.assertFalse(is_blocked_company("Acme Software Development LLC",
+                                            "Project Manager", "pm"))
         # целыми словами: "mace" внутри "pharmaceuticals" — не Mace
         for company in ("Julphar Pharmaceuticals", "Hikma Pharmaceuticals"):
             self.assertFalse(is_blocked_company(company, "Project Manager", "pm"), company)

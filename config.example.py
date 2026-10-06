@@ -149,6 +149,9 @@ _COMMON_BLOCK = [
     # Фраза целиком, а не "executive": «Executive Project Manager» — нормальная
     # senior-вакансия, её терять незачем.
     "executive assistant", "personal assistant", "secretary",
+    # Только для граждан ОАЭ — требование, которое не выполнить: такие
+    # вакансии проверка опыта отсеивает всегда, 05.10 две ушли в модель.
+    "uae national", "emirati",
 ]
 
 DIRECTIONS = {
@@ -204,6 +207,8 @@ DIRECTIONS = {
             # не выдаёт ни остальной список, ни работодатель (университет,
             # кадровое агентство).
             "high rise", "high-rise", "fabrication", "campus development",
+            # Дошли до проверки 28.09 и 05.10 и отсеялись как стройка.
+            "joinery", "villa", "real estate", "facility", "facilities",
         ],
         # Сужение запроса (24.09) стройку убавило, но не убрало: 25.09 до
         # проверки опыта дошли одиннадцать таких вакансий, и все отсеялись.
@@ -218,8 +223,12 @@ DIRECTIONS = {
             "adnoc", "hill international", "turner & townsend",
             "mace", "dar al-handasah", "khatib", "danube",
             "larsen", "toubro", "kbr",
+            # 28.09 и 05.10: застройщики и инженерные компании, чьи вакансии
+            # с чистым названием дошли до проверки опыта и отсеялись там.
+            "dorsch", "azizi", "arada", "structural", "westinghouse",
+            "technip", "technipfmc",
             "construction", "contracting", "contractors", "engineering",
-            "properties", "property", "real estate", "developers",
+            "properties", "property", "real estate", "developers", "developments",
             "builders", "interiors", "infrastructure",
         ],
     },
