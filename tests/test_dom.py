@@ -125,6 +125,53 @@ class Composer(_Browser):
         self.assertTrue(ls._wait_composer(self.page, wait_s=1))
 
 
+def _sent_page(total: int, load_up_to: int) -> str:
+    """Страница отправленных приглашений: по 10 карточек, догрузка прокруткой
+    внутри <main>, как у LinkedIn 07.10. Плюс реклама со ссылкой на профиль."""
+    return f"""
+<main style="height:400px; overflow-y:scroll">
+  <h2>Manage invitations</h2><button>People ({total})</button>
+  <div id="list"></div>
+  <div class="ad"><a href="/in/promoted-person/">Promoted</a></div>
+</main>
+<script>
+let n = 0;
+function add(k) {{
+  const list = document.getElementById('list');
+  for (let i = 0; i < k && n < {load_up_to}; i++, n++) {{
+    const d = document.createElement('div');
+    d.style.height = '120px';
+    d.innerHTML = '<div><a href="/in/person-' + n + '/">Person ' + n + '</a>'
+                + '<p>Recruiter</p><span>Sent 2 days ago</span></div><button>Withdraw</button>';
+    list.appendChild(d);
+  }}
+}}
+add(10);
+document.querySelector('main').addEventListener('scroll', () => {{
+  const m = document.querySelector('main');
+  if (m.scrollTop + m.clientHeight >= m.scrollHeight - 50) add(10);
+}});
+</script>"""
+
+
+@mock.patch.object(ls, "human_delay", lambda *_: __import__("time").sleep(0.3))
+class SentInvitations(_Browser):
+    def test_whole_list_is_collected_by_scrolling(self):
+        self.page.set_content(_sent_page(total=25, load_up_to=25))
+        got = ls._collect_pending(self.page)
+        self.assertTrue(got.ok)
+        self.assertEqual(got.slugs, {f"person-{n}" for n in range(25)})   # без рекламы
+        self.assertIn("https://www.linkedin.com/in/Person-7/?trk=x", got)
+        self.assertNotIn("https://www.linkedin.com/in/someone-else/", got)
+
+    def test_short_list_is_not_trusted(self):
+        # счётчик говорит 12, а догружается только 10 — отсутствию не верим
+        self.page.set_content(_sent_page(total=12, load_up_to=10))
+        got = ls._collect_pending(self.page)
+        self.assertFalse(got.ok)
+        self.assertEqual(len(got), 10)
+
+
 COMPOSER = ('<main><div class="msg-form__contenteditable" '
             'contenteditable="true" role="textbox"></div></main>')
 

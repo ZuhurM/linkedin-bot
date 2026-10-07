@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import logger                                        # noqa: E402
 import main                                          # noqa: E402
-from linkedin_sender import KnownConversations       # noqa: E402
+from linkedin_sender import KnownConversations, PendingInvites   # noqa: E402
 
 CONNECT = {"success": True, "action": "connect", "reason": "Connect-запрос отправлен"}
 PENDING = {"success": False, "action": "pending", "reason": "Connect-запрос уже висит (Pending)"}
@@ -222,11 +222,82 @@ class FollowUpSchedule(unittest.TestCase):
         old = [dict(url=f"https://www.linkedin.com/in/o{n}/", name=f"Old Person{n}",
                     job_title="Business Analyst", invited="2026-08-01") for n in range(5)]
         page = mock.Mock()
+        # список отправленных не собрался — работает прежнее расписание
         with mock.patch.object(main, "get_pending_connect_records", return_value=old), \
+             mock.patch.object(main, "fetch_pending_invitations",
+                               return_value=PendingInvites()), \
              mock.patch.object(main, "date", mock.Mock(today=lambda: self.TODAY,
-                                                       fromisoformat=main.date.fromisoformat)):
+                                                       fromisoformat=main.date.fromisoformat)), \
+             contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main.follow_up_accepted(page, 10, set(), None), (0, 0))
         page.goto.assert_not_called()
+
+
+class FollowUpBySentList(unittest.TestCase):
+    """Профиль открываем только у тех, кого нет среди висящих приглашений."""
+
+    def rec(self, slug):
+        return dict(url=f"https://www.linkedin.com/in/{slug}/", name=slug.replace("-", " ").title(),
+                    job_title="Business Analyst", company="Acme", direction="ba",
+                    job_url="https://www.linkedin.com/jobs/view/1/", contact_type="hr",
+                    invited=main.date.today().isoformat())
+
+    def test_only_missing_profiles_are_visited(self):
+        recs = [self.rec("waiting-one"), self.rec("accepted-two"), self.rec("withdrawn-three")]
+        visited = []
+        page = mock.Mock()
+        page.goto.side_effect = lambda url, **_: visited.append(url)
+        degree = {"accepted-two": "1st", "withdrawn-three": "2nd"}
+        log = mock.Mock()
+        send = mock.Mock(return_value={"success": True, "action": "message", "reason": "ok"})
+        patches = {
+            "get_pending_connect_records": lambda: recs,
+            "fetch_pending_invitations": lambda *_: PendingInvites({"waiting-one"}, 1, ok=True),
+            "check_session": lambda *_: None, "dismiss_popups": lambda *_: None,
+            "human_delay": lambda *_: None, "is_blocked": lambda *_: False,
+            "get_connection_degree": lambda *_: degree[visited[-1].rstrip("/").rsplit("/", 1)[1]],
+            "get_btn_type": lambda *_: "connect",
+            "job_status": lambda *_: {"closed": False, "verdict": "fit", "reason": ""},
+            "generate_followup_message": lambda **_: "text",
+            "send_via_message": send, "write_log": log,
+            "MIN_DELAY_SECONDS": 0, "MAX_DELAY_SECONDS": 0,
+        }
+        with contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                stack.enter_context(mock.patch.object(main, name, value))
+            stack.enter_context(mock.patch.object(main.time, "sleep", lambda *_: None))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            delivered, _ = main.follow_up_accepted(
+                page, 10, set(), KnownConversations(names={"nobody at all"}, ok=True))
+        # висящее приглашение — профиль не открываем
+        self.assertEqual(visited, ["https://www.linkedin.com/in/accepted-two/",
+                                   "https://www.linkedin.com/in/withdrawn-three/"])
+        # принявшему — письмо
+        self.assertEqual(delivered, 1)
+        self.assertEqual(send.call_args.args[1], "https://www.linkedin.com/in/accepted-two/")
+        # отозванное приглашение — снят с очереди, письма нет
+        closed = [c for c in log.call_args_list if c.args[4] == "closed"]
+        self.assertEqual([c.args[0]["recruiter_url"] for c in closed],
+                         ["https://www.linkedin.com/in/withdrawn-three/"])
+
+    def test_partial_sent_list_never_closes_anyone(self):
+        # список собран не целиком: отсутствие в нём ничего не значит
+        recs = [self.rec("missing-one")]
+        page, log = mock.Mock(), mock.Mock()
+        with mock.patch.object(main, "get_pending_connect_records", lambda: recs), \
+             mock.patch.object(main, "fetch_pending_invitations",
+                               lambda *_: PendingInvites({"someone"}, 30, ok=False)), \
+             mock.patch.object(main, "check_session", lambda *_: None), \
+             mock.patch.object(main, "dismiss_popups", lambda *_: None), \
+             mock.patch.object(main, "human_delay", lambda *_: None), \
+             mock.patch.object(main, "is_blocked", lambda *_: False), \
+             mock.patch.object(main, "get_connection_degree", lambda *_: "2nd"), \
+             mock.patch.object(main, "get_btn_type", lambda *_: "connect"), \
+             mock.patch.object(main, "write_log", log), \
+             contextlib.redirect_stdout(io.StringIO()):
+            main.follow_up_accepted(page, 10, set(),
+                                    KnownConversations(names={"nobody at all"}, ok=True))
+        log.assert_not_called()
 
 
 if __name__ == "__main__":

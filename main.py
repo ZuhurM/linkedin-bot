@@ -38,7 +38,7 @@ from message_gen import (generate_message, generate_referral_message,
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              already_in_conversations, get_connection_degree,
                              send_via_message, dismiss_popups, human_delay,
-                             is_blocked)
+                             is_blocked, fetch_pending_invitations, get_btn_type)
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary, get_final_failure_urls,
@@ -92,11 +92,22 @@ FOLLOW_UP_DAILY_DAYS = 21
 FOLLOW_UP_GIVE_UP_DAYS = 60
 
 
-def due_for_check(rec: dict, today: date) -> bool:
-    """Проверять ли сегодня, принял ли человек приглашение."""
+def _invite_age(rec: dict, today: date):
+    """Сколько дней приглашению; None — дата неизвестна."""
     try:
-        age = (today - date.fromisoformat(rec.get("invited", ""))).days
+        return (today - date.fromisoformat(rec.get("invited", ""))).days
     except ValueError:
+        return None
+
+
+def due_for_check(rec: dict, today: date) -> bool:
+    """Проверять ли сегодня, принял ли человек приглашение.
+
+    Расписание для случая, когда список отправленных приглашений собрать не
+    удалось и принятие приходится узнавать заходом на профиль.
+    """
+    age = _invite_age(rec, today)
+    if age is None:
         return True                 # дату не знаем — проверяем, как раньше
     if age < FOLLOW_UP_DAILY_DAYS:
         return True
@@ -129,15 +140,41 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
               f"не по текущему направлению:")
         for r in skipped:
             print(f"     • {r['name'][:26]:28} — {r.get('job_title','')[:44]}")
-    today = date.today()
-    resting = [r for r in records if not due_for_check(r, today)]
-    records = [r for r in records if due_for_check(r, today)]
     if not records:
         return 0, 0
 
-    print(f"\n🤝 Проверяю принятые приглашения ({len(records)} в очереди"
-          + (f", ещё {len(resting)} старше {FOLLOW_UP_DAILY_DAYS} дней — "
-             f"их раз в неделю" if resting else "") + ")...")
+    # Кому приглашение ещё висит — одной страницей вместо захода на каждый
+    # профиль (раньше 44–51 профиль за прогон). Те, кто в списке, точно не
+    # приняли — их не трогаем. Кого в списке нет, тот принял или приглашение
+    # отозвано: это решит его профиль. Если список собран не целиком,
+    # отсутствие в нём ничего не значит — тогда прежнее расписание.
+    print("\n📬 Собираю список отправленных приглашений...")
+    pending = fetch_pending_invitations(page)
+    if pending.ok:
+        print(f"   висят без ответа: {len(pending)} — собраны все")
+    else:
+        print(f"   ⚠️ собрано {len(pending)} из {pending.total if pending.total is not None else '?'}"
+              f" — остальных проверю по профилям, как раньше")
+    waiting = [r for r in records if r["url"] in pending]
+    records = [r for r in records if r["url"] not in pending]
+    today = date.today()
+    if pending.ok:
+        def due(r):
+            age = _invite_age(r, today)
+            return age is None or age < FOLLOW_UP_GIVE_UP_DAYS
+    else:
+        def due(r):
+            return due_for_check(r, today)
+    resting = [r for r in records if not due(r)]
+    records = [r for r in records if due(r)]
+    if not records:
+        print(f"\n🤝 Новых принятий нет: из очереди висят {len(waiting)}"
+              + (f", ещё {len(resting)} отложены" if resting else ""))
+        return 0, 0
+
+    print(f"\n🤝 Проверяю {len(records)} — их нет среди висящих приглашений "
+          f"(висят ещё {len(waiting)}" + (f", отложены {len(resting)}" if resting else "")
+          + ")...")
     delivered = 0        # доставленные письма — из них складывается лимит
     tried = 0            # все попытки — предохранитель от зацикливания
 
@@ -165,6 +202,25 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
 
             degree = get_connection_degree(page)
             if degree != "1st":
+                # Среди висящих приглашений его нет, в контактах — тоже:
+                # приглашение отозвано или отклонено. Писать нечем, а заходить
+                # на профиль каждый прогон незачем — снимаем с очереди. Только
+                # при полном списке висящих и только если профиль сам
+                # показывает Connect: висящее приглашение он показал бы как
+                # Pending.
+                if pending.ok and get_btn_type(page) == "connect":
+                    print(f"   🗄  {rec['name'][:32]} — приглашение больше не висит "
+                          f"(отозвано или отклонено), снимаю с очереди")
+                    write_log(
+                        {"company": rec.get("company", "—"), "title": rec.get("job_title", "—"),
+                         "url": rec.get("job_url", "—"), "location": "—",
+                         "recruiter_name": rec["name"], "recruiter_url": rec["url"],
+                         "contact_type": rec.get("contact_type", ""),
+                         "direction": rec.get("direction", "")},
+                        "", True, "Приглашение больше не висит — отозвано или отклонено",
+                        "closed")
+                    sent_urls.add(rec["url"])
+                    continue
                 print(f"   ⏳ {rec['name'][:32]} — ещё не принял ({degree or 'статус не определён'})")
                 continue
 

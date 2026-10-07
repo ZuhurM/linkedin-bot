@@ -643,6 +643,108 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConvers
     return KnownConversations(names=names, ok=True)
 
 
+SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
+
+# Карточки отправленных приглашений: у каждой своя кнопка Withdraw и
+# ссылка на профиль. Ссылки берём только из карточек — в <main> бывает и
+# реклама. Плюс счётчик «People (N)» — по нему видно, собран ли список.
+_SENT_STATE_JS = r"""
+() => {
+    const main = document.querySelector('main') || document.body;
+    const m = (main.innerText || '').match(/People\s*\((\d+)\)/i);
+    const slugs = new Set();
+    const spots = [];
+    main.querySelectorAll('button, a').forEach(b => {
+        if (!/^withdraw$/i.test((b.innerText || '').trim())) return;
+        let card = b, depth = 0;
+        while (card && depth < 6 && !card.querySelector('a[href*="/in/"]')) {
+            card = card.parentElement; depth++;
+        }
+        const a = card && card.querySelector('a[href*="/in/"]');
+        const s = a && ((a.getAttribute('href') || '').match(/\/in\/([^/?#]+)/) || [])[1];
+        if (s) slugs.add(decodeURIComponent(s).toLowerCase());
+        const r = b.getBoundingClientRect();
+        spots.push([Math.max(r.x - 300, 10), r.y + r.height / 2]);
+    });
+    // Куда навести колесо: на карточку ближе к середине экрана — и только
+    // если под этой точкой сам список. Первая после прокрутки уезжает за
+    // верх экрана, а верхняя видимая прячется под закреплённой панелью
+    // LinkedIn: колесо над ними крутило мимо списка (07.10 сбор вставал на
+    // 20 из 55).
+    const mid = window.innerHeight / 2;
+    spots.sort((p, q) => Math.abs(p[1] - mid) - Math.abs(q[1] - mid));
+    const point = spots.find(([x, y]) => {
+        if (y < 0 || y > window.innerHeight) return false;
+        const el = document.elementFromPoint(x, y);
+        return !!el && main.contains(el);
+    }) || null;
+    return {total: m ? +m[1] : null, slugs: [...slugs], point: point};
+}
+"""
+
+
+class PendingInvites:
+    """Кому наше приглашение ещё висит — со страницы отправленных приглашений.
+
+    Присутствию в списке можно верить всегда: принятое или отозванное
+    приглашение оттуда исчезает. Отсутствию — только при ok: карточек
+    собрано столько же, сколько в счётчике «People (N)».
+    """
+
+    def __init__(self, slugs=None, total=None, ok=False):
+        self.slugs = slugs or set()
+        self.total = total
+        self.ok = ok
+
+    def __contains__(self, profile_url: str) -> bool:
+        return unquote(_profile_slug(profile_url)) in self.slugs
+
+    def __len__(self):
+        return len(self.slugs)
+
+
+def _collect_pending(page: Page, max_rounds: int = 30) -> PendingInvites:
+    """Собирает карточки с уже открытой страницы, докручивая список.
+
+    Страница отдаёт по 10 карточек и догружает следующие при прокрутке
+    внутри <main> (07.10: 10 → 20 → … → 55 за пять прокруток).
+    """
+    slugs, total, stale = set(), None, 0
+    for _ in range(max_rounds):
+        state = page.evaluate(_SENT_STATE_JS)
+        if state["total"] is not None:
+            total = state["total"]
+        before = len(slugs)
+        slugs |= set(state["slugs"])
+        if total is not None and len(slugs) >= total:
+            break
+        stale = stale + 1 if len(slugs) == before else 0
+        if stale >= 3 or not state["point"]:
+            break
+        page.mouse.move(*state["point"])
+        page.mouse.wheel(0, 2500)
+        human_delay(1.8, 2.6)
+    return PendingInvites(slugs, total, ok=total is not None and len(slugs) >= total)
+
+
+def fetch_pending_invitations(page: Page) -> PendingInvites:
+    """Отправленные приглашения, которые ещё висят, — одной страницей.
+
+    Раньше дожим узнавал, принято ли приглашение, заходом на профиль
+    каждого из очереди: 44–51 профиль за прогон, по 6–8 секунд и по
+    просмотру профиля на каждого. Теперь профиль открываем только у тех,
+    кого среди отправленных нет. Идея пользователя от 07.10.
+    """
+    try:
+        page.goto(SENT_INVITATIONS_URL, wait_until="domcontentloaded", timeout=30000)
+        human_delay(4, 6)
+        check_session(page)
+        return _collect_pending(page)
+    except Exception as e:
+        print(f"   ⚠️ Список отправленных приглашений не открылся: {str(e)[:90]}")
+        return PendingInvites()
+
+
 def already_in_conversations(name: str, known: KnownConversations) -> bool:
     """Есть ли уже переписка с этим человеком (по имени из списка диалогов)."""
     if not isinstance(known, KnownConversations):   # старый вызов с set
