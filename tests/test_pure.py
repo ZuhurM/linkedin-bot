@@ -350,8 +350,12 @@ class Direction(unittest.TestCase):
         # стройка, дошедшая до проверки 28.09 и 05.10
         for title in ("Project Manager-Joinery",
                       "Senior Project Manager (Villa and Residential Units)",
-                      "Project Manager (Facilities & Real Estate)"):
+                      "Project Manager (Facilities & Real Estate)",
+                      "Project Manager - Substation Cabling",
+                      "Commercial Furniture Project Lead"):
             self.assertEqual(direction_of(title), "", title)
+        # "infrastructure" намеренно не отсекаем — бывает и IT
+        self.assertEqual(direction_of("IT Infrastructure Project Manager"), "pm")
         # стройка и инженерия в ОАЭ — самые частые «Project Manager»
         for title in ("Project Manager - Construction", "Civil Project Manager",
                       "Project Manager (MEP)", "Product Manager", "Sales Manager"):
@@ -409,7 +413,11 @@ class Direction(unittest.TestCase):
                                ("STRUCTURAL", "Senior Project Manager"),
                                ("Westinghouse Electric Company", "Senior Project Manager"),
                                ("TechnipFMC", "Service Project Manager"),
-                               ("Dorsch Holding GmbH - Abu Dhabi", "Senior Project Manager")):
+                               ("Dorsch Holding GmbH - Abu Dhabi", "Senior Project Manager"),
+                               # 08.10
+                               ("Penspen", "Project Manager"),
+                               ("ENGIE", "Senior Technical Project Manager"),
+                               ("Al Marwan Group", "Project Manager - Infrastructure")):
             self.assertTrue(is_blocked_company(company, title, "pm"), company)
         # "developments" у застройщиков — но не "development" у софтверных фирм
         self.assertFalse(is_blocked_company("Acme Software Development LLC",

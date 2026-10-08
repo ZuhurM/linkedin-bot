@@ -280,6 +280,35 @@ class FollowUpBySentList(unittest.TestCase):
         self.assertEqual([c.args[0]["recruiter_url"] for c in closed],
                          ["https://www.linkedin.com/in/withdrawn-three/"])
 
+    def test_closing_needs_a_read_profile_without_pending(self):
+        # кнопка Connect спрятана в More (unknown) — всё равно снимаем;
+        # профиль показывает Pending или не прочитан — не трогаем
+        cases = {"hidden-connect": ("2nd", "unknown", True),
+                 "shows-pending": ("2nd", "pending", False),
+                 "not-read": ("", "unknown", False),
+                 "far-away": ("3rd+", "unknown", True)}
+        recs = [self.rec(slug) for slug in cases]
+        visited, log = [], mock.Mock()
+        page = mock.Mock()
+        page.goto.side_effect = lambda url, **_: visited.append(url)
+        slug = lambda: visited[-1].rstrip("/").rsplit("/", 1)[1]
+        with mock.patch.object(main, "get_pending_connect_records", lambda: recs), \
+             mock.patch.object(main, "fetch_pending_invitations",
+                               lambda *_: PendingInvites(set(), 0, ok=True)), \
+             mock.patch.object(main, "check_session", lambda *_: None), \
+             mock.patch.object(main, "dismiss_popups", lambda *_: None), \
+             mock.patch.object(main, "human_delay", lambda *_: None), \
+             mock.patch.object(main, "is_blocked", lambda *_: False), \
+             mock.patch.object(main, "get_connection_degree", lambda *_: cases[slug()][0]), \
+             mock.patch.object(main, "get_btn_type", lambda *_: cases[slug()][1]), \
+             mock.patch.object(main, "write_log", log), \
+             contextlib.redirect_stdout(io.StringIO()):
+            main.follow_up_accepted(page, 10, set(),
+                                    KnownConversations(names={"nobody at all"}, ok=True))
+        closed = {c.args[0]["recruiter_url"].rstrip("/").rsplit("/", 1)[1]
+                  for c in log.call_args_list if c.args[4] == "closed"}
+        self.assertEqual(closed, {s for s, (_, _, close) in cases.items() if close})
+
     def test_partial_sent_list_never_closes_anyone(self):
         # список собран не целиком: отсутствие в нём ничего не значит
         recs = [self.rec("missing-one")]

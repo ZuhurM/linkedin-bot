@@ -209,6 +209,9 @@ DIRECTIONS = {
             "high rise", "high-rise", "fabrication", "campus development",
             # Дошли до проверки 28.09 и 05.10 и отсеялись как стройка.
             "joinery", "villa", "real estate", "facility", "facilities",
+            # 08.10: электросети и мебель. "infrastructure" намеренно нет —
+            # под ним бывают и IT-роли (IT Infrastructure Project Manager).
+            "substation", "cabling", "furniture",
         ],
         # Сужение запроса (24.09) стройку убавило, но не убрало: 25.09 до
         # проверки опыта дошли одиннадцать таких вакансий, и все отсеялись.
@@ -227,6 +230,8 @@ DIRECTIONS = {
             # с чистым названием дошли до проверки опыта и отсеялись там.
             "dorsch", "azizi", "arada", "structural", "westinghouse",
             "technip", "technipfmc",
+            # 08.10: нефтегазовый инжиниринг, энергетика, стройка
+            "penspen", "engie", "al marwan",
             "construction", "contracting", "contractors", "engineering",
             "properties", "property", "real estate", "developers", "developments",
             "builders", "interiors", "infrastructure",
