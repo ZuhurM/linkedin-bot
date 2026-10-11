@@ -347,6 +347,12 @@ class Direction(unittest.TestCase):
                       "IT Project Manager (UAE National)",
                       "Emirati Hire - Strategy Senior Analyst"):
             self.assertEqual(direction_of(title), "", title)
+        # арабский в названии — требование, которого нет в резюме (11.10)
+        for title in ("Business Analyst (Arabic Speaker)", "Project Manager-Arabic Speaking",
+                      "Business Analyst-Arabic Speakers"):
+            self.assertEqual(direction_of(title), "", title)
+        self.assertEqual(direction_of("Business Analyst - Saudi Arabia Projects"), "ba")
+        self.assertEqual(direction_of("Arabian Business Analyst"), "ba")
         # стройка, дошедшая до проверки 28.09 и 05.10
         for title in ("Project Manager-Joinery",
                       "Senior Project Manager (Villa and Residential Units)",
