@@ -34,7 +34,7 @@ from linkedin_search import (get_browser_context, login, load_cookies, save_cook
                              SessionLost, check_session)
 from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance, assess_fit,
-                         FIT_RULES_REV)
+                         FIT_RULES_REV, ModelUnavailable, check_model)
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              already_in_conversations, get_connection_degree,
                              send_via_message, dismiss_popups, human_delay,
@@ -541,6 +541,12 @@ def main():
           f"{len(get_pending_connect_records())} | не трогаем (окончательный отказ): "
           f"{len(final_failed)}\n")
 
+    # До браузера: без модели ни проверить вакансию, ни написать письмо, и
+    # открывать LinkedIn незачем. Недоступна — ModelUnavailable, прогон
+    # останавливается (см. __main__).
+    check_model()
+    print("🧠 Модель отвечает")
+
     with sync_playwright() as playwright:
         browser, context = get_browser_context(playwright)
         page = context.new_page()
@@ -801,3 +807,12 @@ if __name__ == "__main__":
         print_summary()
         print("=" * 55)
         sys.exit(2)
+    except ModelUnavailable as e:
+        print(f"\n🛑 Модель Claude недоступна: {e}")
+        print("   Прогон остановлен: без неё бот не может проверить, подходит ли")
+        print("   вакансия, и писал бы по всем подряд шаблоном. Причина — в аккаунте")
+        print("   Anthropic (ключ, доступ, оплата); после её устранения запусти снова.")
+        print("\n" + "=" * 55)
+        print_summary()
+        print("=" * 55)
+        sys.exit(3)

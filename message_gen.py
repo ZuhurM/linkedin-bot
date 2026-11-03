@@ -19,6 +19,49 @@ client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=60.0, max_retrie
 MESSAGE_MODEL = "claude-sonnet-5"
 RANKING_MODEL = "claude-haiku-4-5-20251001"
 
+
+class ModelUnavailable(BaseException):
+    """Модель недоступна для всей организации: ключ, доступ, оплата.
+
+    Без модели бот не может проверить вакансию: каждая проходила бы с
+    вердиктом «unknown», а письма уходили бы шаблоном. 03.11 так и вышло —
+    Anthropic приостановил организацию до проверки (403), и бот начал бы
+    писать по вакансиям, где опыта явно не хватает. Прогон останавливается.
+
+    От BaseException — как SessionLost: широкие except Exception по коду
+    иначе превратили бы её в обычный запасной шаблон.
+    """
+
+
+def _raise_if_fatal(e: Exception):
+    """Ошибка API, которая не пройдёт сама, — остановить прогон.
+
+    Ключ (401), доступ (403), неверная модель (404), нет денег на счёте.
+    Перегрузка, лимит запросов и сеть — временные: их пережидает прежняя
+    подстраховка (шаблон письма, вердикт «unknown»).
+    """
+    fatal = isinstance(e, (anthropic.AuthenticationError, anthropic.PermissionDeniedError,
+                           anthropic.NotFoundError))
+    if isinstance(e, anthropic.BadRequestError) and "credit balance" in str(e).lower():
+        fatal = True
+    if fatal:
+        body = getattr(e, "body", None)
+        detail = body.get("error", {}).get("message") if isinstance(body, dict) else None
+        raise ModelUnavailable(detail or str(e)) from e
+
+
+def check_model():
+    """Отвечает ли модель — один крошечный вызов перед прогоном (около 10 токенов).
+
+    Бросает ModelUnavailable, если доступа нет: тогда прогон не начинается
+    вовсе и LinkedIn не открывается. Временный сбой прогон не отменяет.
+    """
+    try:
+        client.messages.create(model=RANKING_MODEL, max_tokens=1,
+                               messages=[{"role": "user", "content": "ping"}])
+    except Exception as e:
+        _raise_if_fatal(e)
+
 # ---------------------------------------------------------------- шаблоны
 # Запасной вариант, если Claude недоступен. Фактов о кандидате здесь нет
 # намеренно: единственный их источник — MY_PITCH в config.py и резюме.
@@ -142,6 +185,7 @@ def _ask_claude(prompt: str, max_tokens: int) -> str:
                 return _clean_output(text)
         return ""
     except Exception as e:
+        _raise_if_fatal(e)
         print(f"   ⚠️ Claude не сгенерировал текст ({str(e)[:90]}) — беру шаблон")
         return ""
 
@@ -441,6 +485,7 @@ No explanation, just the array."""
                     sorted_jobs.append(j)
             return sorted_jobs
     except Exception as e:
+        _raise_if_fatal(e)
         print(f"   ⚠️ Ошибка ранжирования: {e}")
 
     return jobs
@@ -534,6 +579,7 @@ Return ONLY JSON:
         )
         text = next((b.text for b in resp.content if getattr(b, "text", None)), "")
     except Exception as e:
+        _raise_if_fatal(e)
         print(f"   ⚠️ Проверка соответствия не удалась ({str(e)[:80]}) — не отсеиваю")
         return {"verdict": "unknown", "reason": "проверка не удалась"}
     return _parse_fit(text)

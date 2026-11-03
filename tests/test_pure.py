@@ -659,6 +659,55 @@ class RunLog(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+def _api_error(cls, status: int, msg: str):
+    """Ошибка SDK Anthropic такая же, какую он бросает на ответ API."""
+    import httpx
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return cls(msg, response=httpx.Response(status, request=req),
+               body={"type": "error", "error": {"type": "x", "message": msg}})
+
+
+class ModelErrors(unittest.TestCase):
+    """Недоступная модель останавливает прогон, временный сбой — нет."""
+
+    BLOCKED = "This organization can't receive replies from Claude right now."
+
+    def call(self, fn, error):
+        import message_gen as mg
+        with mock.patch.object(mg.client.messages, "create", side_effect=error), \
+             mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            return fn()
+
+    def test_access_errors_stop_the_run(self):
+        import anthropic
+        import message_gen as mg
+        fatal = [_api_error(anthropic.PermissionDeniedError, 403, self.BLOCKED),
+                 _api_error(anthropic.AuthenticationError, 401, "invalid x-api-key"),
+                 _api_error(anthropic.NotFoundError, 404, "model: claude-x"),
+                 _api_error(anthropic.BadRequestError, 400,
+                            "Your credit balance is too low to access the Anthropic API.")]
+        for error in fatal:
+            for fn in (lambda: mg.assess_fit("BA", "Acme", "описание"),
+                       lambda: mg.generate_message("BA", "Acme", "Jane Roe"),
+                       lambda: mg.score_job_relevance([{"title": "BA"}, {"title": "PM"}]),
+                       mg.check_model):
+                with self.assertRaises(mg.ModelUnavailable, msg=type(error).__name__):
+                    self.call(fn, error)
+        # в остановке — настоящая причина, а не класс ошибки
+        with self.assertRaises(mg.ModelUnavailable) as caught:
+            self.call(mg.check_model, fatal[0])
+        self.assertIn("can't receive replies", str(caught.exception))
+
+    def test_temporary_errors_fall_back_as_before(self):
+        import anthropic
+        import message_gen as mg
+        busy = _api_error(anthropic.RateLimitError, 429, "rate limited")
+        self.assertEqual(self.call(lambda: mg.assess_fit("BA", "Acme", "описание"), busy)["verdict"],
+                         "unknown")
+        self.assertIn("Hi Jane", self.call(lambda: mg.generate_message("BA", "Acme", "Jane Roe"), busy))
+        self.assertIsNone(self.call(mg.check_model, busy))     # прогон не отменяется
+
+
 class FitCheck(unittest.TestCase):
     def test_parse(self):
         from message_gen import _parse_fit

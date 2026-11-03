@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import logger                                        # noqa: E402
 import main                                          # noqa: E402
 from linkedin_sender import KnownConversations, PendingInvites   # noqa: E402
+from message_gen import ModelUnavailable                         # noqa: E402
 
 CONNECT = {"success": True, "action": "connect", "reason": "Connect-запрос отправлен"}
 PENDING = {"success": False, "action": "pending", "reason": "Connect-запрос уже висит (Pending)"}
@@ -69,11 +70,17 @@ class MainFlow(unittest.TestCase):
         os.chdir(self._cwd)
         shutil.rmtree(self.dir)
 
-    def run_main(self, *, connects_week=0, jobs=(), people=(), results=(), convos=None):
+    def run_main(self, *, connects_week=0, jobs=(), people=(), results=(), convos=None,
+                 model_ok=True):
         """Прогон main() с подменами → (вывод, кому ушли обращения, сбор вакансий).
 
-        Подменённый дожим лежит в self.follow_up — проверить, дошло ли до него.
+        Подменённый дожим лежит в self.follow_up, запуск браузера — в
+        self.browser: проверить, дошло ли до них.
         """
+        def check_model():
+            if not model_ok:
+                raise ModelUnavailable("This organization can't receive replies from Claude")
+        self.browser = mock.Mock(return_value=(mock.Mock(), _Context()))
         sent, queue = [], list(results)
 
         def send(page, url, message, allow_connect=True, cv_path=None):
@@ -87,8 +94,9 @@ class MainFlow(unittest.TestCase):
         patches = {
             "WORK_HOURS_START": 0, "WORK_HOURS_END": 24,
             "MIN_DELAY_SECONDS": 0, "MAX_DELAY_SECONDS": 0,
+            "check_model": check_model,       # настоящий API тестам не нужен
             "sync_playwright": lambda: _Playwright(),
-            "get_browser_context": lambda pw: (mock.Mock(), _Context()),
+            "get_browser_context": self.browser,
             "_close": lambda *_: None,
             "login": lambda *_: None,
             "is_logged_in": lambda *_: True,
@@ -131,6 +139,20 @@ class InviteLimit(MainFlow):
                                      results=[CONNECT, CONNECT, CONNECT])
         self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
         self.assertIn("исчерпан посреди прогона", out)
+
+
+class ModelAccess(MainFlow):
+    def test_unavailable_model_stops_before_the_browser(self):
+        # 03.11: организация приостановлена (403) — LinkedIn даже не открываем
+        with self.assertRaises(ModelUnavailable):
+            self.run_main(jobs=[_job(1)], people=[_person(1)], results=[CONNECT],
+                          model_ok=False)
+        self.browser.assert_not_called()
+
+    def test_available_model_runs_as_usual(self):
+        out, sent, _ = self.run_main(jobs=[_job(1)], people=[_person(1)], results=[CONNECT])
+        self.assertIn("Модель отвечает", out)
+        self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
 
 
 class ConversationList(MainFlow):
