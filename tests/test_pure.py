@@ -271,6 +271,17 @@ class CompanyCheck(unittest.TestCase):
         self.assertEqual(lsr._company_key("The Emirates Group"), "emirates")
         self.assertEqual(lsr._company_key("IHG Hotels & Resorts"), "ihg")
         self.assertEqual(lsr._company_key(""), "")
+        # 04.11: криво разобранная карточка дала компанию «UAE» — ключа нет,
+        # раньше выходило «uae», под которое подходит почти любой профиль
+        for junk in ("UAE", "Abu Dhabi", "Hybrid", "Dubai, UAE"):
+            self.assertEqual(lsr._company_key(junk), "", junk)
+
+    def test_no_people_search_without_a_company(self):
+        page = mock.Mock()
+        with mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            self.assertEqual(lsr.find_company_contacts(page, {"company": "UAE",
+                                                              "title": "Project Manager"}), [])
+        page.goto.assert_not_called()
 
     def test_works_at(self):
         self.assertTrue(lsr._works_at({"raw": "K\nTalent Partner at talabat\nDubai"}, "talabat"))

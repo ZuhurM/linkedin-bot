@@ -118,6 +118,34 @@ class SearchCards(_Browser):
         self.assertEqual([c["id"] for c in cards], ["4469113803"])
 
 
+JOB_PAGE = """<html><head><title>Project Manager UAE Hybrid | Fimple | LinkedIn</title></head>
+<body><main><h1>Project Manager UAE Hybrid</h1><a href="/company/fimple/">Fimple</a>
+<section id="job-details">About the job We are hiring a Project Manager.</section></main></body></html>"""
+
+
+class JobPageCompany(_Browser):
+    """Компания — со страницы вакансии, а не из карточки выдачи (04.11)."""
+
+    def test_company_from_page_title(self):
+        self.page.set_content(JOB_PAGE)
+        self.assertEqual(self.page.evaluate(lsr._JOB_COMPANY_JS), "Fimple")
+
+    def test_company_link_when_title_has_none(self):
+        # как на странице: имя и подписчики — отдельными блоками внутри ссылки
+        self.page.set_content('<title>Jobs | LinkedIn</title><main><a href="/company/nortal/">'
+                              '<div>Nortal</div><div>102,616 followers</div></a></main>')
+        self.assertEqual(self.page.evaluate(lsr._JOB_COMPANY_JS), "Nortal")
+
+    @mock.patch.object(lsr, "human_delay", lambda *_: None)
+    def test_page_company_replaces_garbled_card(self):
+        url = "https://www.linkedin.com/jobs/view/4478520366/"
+        self.page.route(url, lambda route: route.fulfill(body=JOB_PAGE, content_type="text/html"))
+        job = {"url": url, "title": "Project Manager", "company": "UAE"}
+        with mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            self.assertTrue(lsr.load_job_page(self.page, job))
+        self.assertEqual(job["company"], "Fimple")
+
+
 class JobClosed(_Browser):
     def test_closed(self):
         self.page.set_content("<main><h1>Business Analyst - instashop</h1>"

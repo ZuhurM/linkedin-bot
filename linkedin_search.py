@@ -506,6 +506,22 @@ _JOB_CLOSED_JS = """
 """
 
 
+# Компания — со страницы самой вакансии. Заголовок страницы: «Название |
+# Компания | LinkedIn»; запасной путь — первая ссылка на компанию в <main>.
+# Старые селекторы (.jobs-unified-top-card__company-name и т.п.) в новом
+# UI не находят ничего.
+_JOB_COMPANY_JS = r"""
+() => {
+    const parts = (document.title || '').split(' | ').map(s => s.trim());
+    if (parts.length >= 3 && parts[parts.length - 1] === 'LinkedIn' && parts[parts.length - 2])
+        return parts[parts.length - 2];
+    const a = document.querySelector('main a[href*="/company/"]');
+    const t = a ? (a.innerText || '').trim().split('\n')[0].trim() : '';
+    return t || null;
+}
+"""
+
+
 def load_job_page(page, job: dict) -> bool:
     """Открывает вакансию и заполняет job["description"] (и company, если её
     не было). True — страница загрузилась.
@@ -549,10 +565,17 @@ def load_job_page(page, job: dict) -> bool:
                 return best.replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000);
             })()
         """)
-        company = page.evaluate("(function(){ var s=['.jobs-unified-top-card__company-name a','[class*=company-name] a','.topcard__org-name-link']; for(var i=0;i<s.length;i++){var e=document.querySelector(s[i]);if(e&&e.innerText.trim())return e.innerText.trim();} return null; })()")
+        company = page.evaluate(_JOB_COMPANY_JS)
         if desc:
             job["description"] = desc
-        if company and (not job.get("company") or job["company"] == "—"):
+        # Компания со страницы вакансии важнее карточки выдачи: 04.11 у
+        # «Project Manager UAE Hybrid» карточка разобралась как компания
+        # «UAE», и людей «из компании» бот искал по слову, которое есть в
+        # профиле почти у любого в ОАЭ.
+        if company and company != job.get("company"):
+            if job.get("company") not in (None, "", "—"):
+                print(f"   ℹ️  Компания по странице вакансии: {company} "
+                      f"(в карточке было: {job['company']})")
             job["company"] = company
         job["closed"] = bool(page.evaluate(_JOB_CLOSED_JS))
         return True
@@ -643,6 +666,9 @@ _COMPANY_STOPWORDS = {
     "the", "a", "an", "and", "group", "inc", "llc", "ltd", "limited", "co",
     "company", "corp", "corporation", "holding", "holdings", "fze", "fzco",
     "dmcc", "middle", "east", "uae", "dubai", "international", "global",
+    # места и формат работы — попадают в «компанию», когда карточка
+    # разобралась криво (04.11: «UAE», «Hybrid»)
+    "abu", "dhabi", "sharjah", "ajman", "hybrid", "remote", "on-site", "onsite",
 }
 
 
@@ -651,11 +677,15 @@ def _company_key(company: str) -> str:
 
     "LanceSoft Middle East" в карточке обычно выглядит как "LanceSoft Inc",
     поэтому сверяем по первому значимому слову, а не по полному названию.
+
+    Значимого слова нет — пустая строка, и людей не ищем вовсе. Раньше
+    возвращалось само название: из «UAE» выходил ключ «uae», которому
+    соответствует почти любой профиль в ОАЭ.
     """
     for w in re.findall(r"[\w&.-]+", (company or "").lower()):
         if len(w) >= 3 and w not in _COMPANY_STOPWORDS:
             return w
-    return (company or "").lower().strip()
+    return ""
 
 
 def _works_at(person: dict, company: str) -> bool:
@@ -699,6 +729,9 @@ def find_company_contacts(page, job: dict) -> list:
     contacts, seen_urls = [], set()
     from urllib.parse import quote
     key = _company_key(company)
+    if not key:
+        print(f"   ⏭️  Компания «{company}» не определена — людей в ней не ищу")
+        return []
 
     def search(keywords: str) -> list:
         """Люди по запросу, у которых компания подтверждена карточкой."""
