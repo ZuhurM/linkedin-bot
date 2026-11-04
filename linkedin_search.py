@@ -176,6 +176,21 @@ _EXTRACT_CARDS_JS = """
                 location: (lines[2]||'').trim()};
     }
 
+    // Новый UI (04.11) хранит id вакансии в атрибуте карточки:
+    // componentkey="job-card-component-ref-4484631660". Из React fiber он
+    // туда больше не попадает — карточки находились, но без id и
+    // отбрасывались, и поиск возвращал ноль вакансий.
+    function jobIdOf(el) {
+        var sel = '[componentkey^="job-card-component-ref-"]';
+        var holder = (el.matches && el.matches(sel)) ? el
+                   : (el.querySelector(sel) || el.closest(sel));
+        if (holder) {
+            var m = (holder.getAttribute('componentkey') || '').match(/(\\d{6,})$/);
+            if (m) return m[1];
+        }
+        return jobIdFromFiber(el);
+    }
+
     function linesOf(el) {
         return (el.innerText || '').trim().split('\\n')
                  .filter(function(s){ return s.trim(); });
@@ -213,7 +228,7 @@ _EXTRACT_CARDS_JS = """
             if (r.x > 620 || r.height < 50) continue;
             var lines2 = linesOf(el);
             if (lines2.length < 3) continue;
-            push(jobIdFromFiber(el), parseLines(lines2));
+            push(jobIdOf(el), parseLines(lines2));
         }
     }
 
@@ -281,7 +296,13 @@ def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
     """
     from urllib.parse import quote
 
-    base = (f"https://www.linkedin.com/jobs/search/?keywords={quote(query)}"
+    # Город — и параметром, и в самом запросе. 04.11 LinkedIn начал
+    # перенаправлять /jobs/search/ на новый /jobs/search-results/, который
+    # параметр location отбрасывает: запросы по Дубаю и Абу-Даби открывали
+    # одну и ту же выдачу. «Business Analyst in Dubai» новый поиск понимает
+    # (проверено: «in Abu Dhabi» дал вакансии Абу-Даби), а старый, если
+    # попадётся, отфильтрует по location.
+    base = (f"https://www.linkedin.com/jobs/search/?keywords={quote(f'{query} in {location}')}"
             f"&location={quote(location)}&f_TPR=r2592000&sortBy=DD")
     print(f"🔍 Ищу: '{query}' в '{location}'...")
 

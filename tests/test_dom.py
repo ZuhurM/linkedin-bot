@@ -95,6 +95,29 @@ class InviteLink(_Browser):
         self.assertEqual(ls._invite_url(self.page, OWNER), "")
 
 
+class SearchCards(_Browser):
+    """Карточки выдачи: id вакансии из нового UI (04.11)."""
+
+    def test_new_ui_card_id_from_componentkey(self):
+        # как у LinkedIn с 04.11: div[role=button] без ссылки на вакансию,
+        # id — только в атрибуте componentkey
+        card = ('<div role="button" style="width:447px;height:90px;margin-left:150px">'
+                '<div componentkey="job-card-component-ref-4483599041">'
+                '<p>Business Analyst (Verified job)</p><p>Business Analyst</p><p>Nortal</p>'
+                '<p>Dubai, United Arab Emirates (On-site)</p><p>Posted 1 week ago</p></div></div>')
+        self.page.set_content(card)
+        cards = self.page.evaluate(lsr._EXTRACT_CARDS_JS, "Dubai")
+        self.assertEqual(cards, [{"id": "4483599041", "title": "Business Analyst",
+                                  "company": "Nortal",
+                                  "location": "Dubai, United Arab Emirates (On-site)"}])
+
+    def test_classic_ui_card_still_works(self):
+        self.page.set_content('<ul><li><a href="/jobs/view/4469113803/">Business Analyst</a>'
+                              '<div>Acme</div><div>Dubai (Hybrid)</div></li></ul>')
+        cards = self.page.evaluate(lsr._EXTRACT_CARDS_JS, "Dubai")
+        self.assertEqual([c["id"] for c in cards], ["4469113803"])
+
+
 class JobClosed(_Browser):
     def test_closed(self):
         self.page.set_content("<main><h1>Business Analyst - instashop</h1>"

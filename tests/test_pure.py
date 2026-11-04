@@ -345,7 +345,8 @@ class Direction(unittest.TestCase):
         # только для граждан ОАЭ — мимо обоих направлений (05.10)
         for title in ("Business Analyst - Dubai (UAE Nationals only)",
                       "IT Project Manager (UAE National)",
-                      "Emirati Hire - Strategy Senior Analyst"):
+                      "Emirati Hire - Strategy Senior Analyst",
+                      "Product Analyst (UAEN) | Corporate Services"):
             self.assertEqual(direction_of(title), "", title)
         # арабский в названии — требование, которого нет в резюме (11.10)
         for title in ("Business Analyst (Arabic Speaker)", "Project Manager-Arabic Speaking",
