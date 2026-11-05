@@ -506,18 +506,23 @@ _JOB_CLOSED_JS = """
 """
 
 
-# Компания — со страницы самой вакансии. Заголовок страницы: «Название |
-# Компания | LinkedIn»; запасной путь — первая ссылка на компанию в <main>.
-# Старые селекторы (.jobs-unified-top-card__company-name и т.п.) в новом
-# UI не находят ничего.
+# Компания — со страницы самой вакансии: первая ссылка на компанию с
+# текстом в <main> (это шапка вакансии; похожие вакансии идут ниже).
+# Запасной путь — заголовок страницы «Название | Компания | LinkedIn».
+# Ссылка — первой: 05.11 у «Jex Recruitment | Connecting top talent with
+# leading companies» разделитель есть в самом названии, и по заголовку
+# компанией оказывалось «Connecting top talent…». Старые селекторы
+# (.jobs-unified-top-card__company-name и т.п.) в новом UI не находят ничего.
 _JOB_COMPANY_JS = r"""
 () => {
+    for (const a of document.querySelectorAll('main a[href*="/company/"]')) {
+        const t = (a.innerText || '').trim().split('\n')[0].trim();
+        if (t) return t;
+    }
     const parts = (document.title || '').split(' | ').map(s => s.trim());
     if (parts.length >= 3 && parts[parts.length - 1] === 'LinkedIn' && parts[parts.length - 2])
         return parts[parts.length - 2];
-    const a = document.querySelector('main a[href*="/company/"]');
-    const t = a ? (a.innerText || '').trim().split('\n')[0].trim() : '';
-    return t || null;
+    return null;
 }
 """
 

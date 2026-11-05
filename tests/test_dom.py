@@ -126,9 +126,24 @@ JOB_PAGE = """<html><head><title>Project Manager UAE Hybrid | Fimple | LinkedIn<
 class JobPageCompany(_Browser):
     """Компания — со страницы вакансии, а не из карточки выдачи (04.11)."""
 
-    def test_company_from_page_title(self):
+    def test_company_from_page(self):
         self.page.set_content(JOB_PAGE)
         self.assertEqual(self.page.evaluate(lsr._JOB_COMPANY_JS), "Fimple")
+
+    def test_company_name_with_separator(self):
+        # 05.11: разделитель в самом названии — по заголовку вышло бы
+        # «Connecting top talent…», ссылка даёт имя целиком
+        name = "Jex Recruitment | Connecting top talent with leading companies"
+        self.page.set_content(f"<title>Senior Business Analyst | {name} | LinkedIn</title><main>"
+                              f'<a href="/company/jex/"><img alt=""></a>'
+                              f'<a href="/company/jex/"><div>{name}</div><div>5,000 followers</div></a>'
+                              "</main>")
+        self.assertEqual(self.page.evaluate(lsr._JOB_COMPANY_JS), name)
+        self.assertEqual(lsr._company_key(name), "jex")
+
+    def test_company_from_title_when_no_link(self):
+        self.page.set_content("<title>Business Analyst | Nortal | LinkedIn</title><main></main>")
+        self.assertEqual(self.page.evaluate(lsr._JOB_COMPANY_JS), "Nortal")
 
     def test_company_link_when_title_has_none(self):
         # как на странице: имя и подписчики — отдельными блоками внутри ссылки
