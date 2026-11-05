@@ -191,12 +191,14 @@ class Composer(_Browser):
         self.assertTrue(ls._wait_composer(self.page, wait_s=1))
 
 
-def _sent_page(total: int, load_up_to: int) -> str:
+def _sent_page(total: int, load_up_to: int, counter: str = "People ({total})") -> str:
     """Страница отправленных приглашений: по 10 карточек, догрузка прокруткой
-    внутри <main>, как у LinkedIn 07.10. Плюс реклама со ссылкой на профиль."""
+    внутри <main>, как у LinkedIn 07.10. Плюс реклама со ссылкой на профиль.
+    counter — вид счётчика: «People (55)» до 05.11, «People 72» после."""
     return f"""
 <main style="height:400px; overflow-y:scroll">
-  <h2>Manage invitations</h2><button>People ({total})</button>
+  <h2>Manage invitations</h2><button>{counter.format(total=total)}</button>
+  <p>Passionate about people-first hiring</p>
   <div id="list"></div>
   <div class="ad"><a href="/in/promoted-person/">Promoted</a></div>
 </main>
@@ -229,6 +231,13 @@ class SentInvitations(_Browser):
         self.assertEqual(got.slugs, {f"person-{n}" for n in range(25)})   # без рекламы
         self.assertIn("https://www.linkedin.com/in/Person-7/?trk=x", got)
         self.assertNotIn("https://www.linkedin.com/in/someone-else/", got)
+
+    def test_counter_without_brackets(self):
+        # с 05.11 счётчик выглядит как «People 72» — без скобок
+        self.page.set_content(_sent_page(total=25, load_up_to=25, counter="People {total}"))
+        got = ls._collect_pending(self.page)
+        self.assertEqual(got.total, 25)
+        self.assertTrue(got.ok)
 
     def test_short_list_is_not_trusted(self):
         # счётчик говорит 12, а догружается только 10 — отсутствию не верим

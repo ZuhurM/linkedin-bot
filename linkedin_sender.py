@@ -651,7 +651,9 @@ SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/se
 _SENT_STATE_JS = r"""
 () => {
     const main = document.querySelector('main') || document.body;
-    const m = (main.innerText || '').match(/People\s*\((\d+)\)/i);
+    // Счётчик — отдельной строкой: «People (55)», с 05.11 — «People 72».
+    // Только целая строка: в заголовках профилей бывает «people-first …».
+    const m = (main.innerText || '').match(/(?:^|\n)\s*People\s*\(?(\d+)\)?\s*(?:\n|$)/i);
     const slugs = new Set();
     const spots = [];
     main.querySelectorAll('button, a').forEach(b => {
