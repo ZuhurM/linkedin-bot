@@ -223,7 +223,22 @@ class JobSelection(MainFlow):
         self.assertIs(dry_run.select_jobs, main.select_jobs)
 
 
-class FollowUpSchedule(unittest.TestCase):
+class _TempLog(unittest.TestCase):
+    """Лог и память — во временной папке: дожим читает log.csv сам
+    (сверка неподтверждённых приглашений), настоящий лог тестам не нужен."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self._saved = (logger.LOG_FILE, logger.JOBS_STATE_FILE)
+        logger.LOG_FILE = os.path.join(self.dir, "log.csv")
+        logger.JOBS_STATE_FILE = os.path.join(self.dir, "jobs_state.json")
+
+    def tearDown(self):
+        logger.LOG_FILE, logger.JOBS_STATE_FILE = self._saved
+        shutil.rmtree(self.dir)
+
+
+class FollowUpSchedule(_TempLog):
     TODAY = main.date(2026, 9, 28)
 
     def rec(self, days_ago):
@@ -255,7 +270,7 @@ class FollowUpSchedule(unittest.TestCase):
         page.goto.assert_not_called()
 
 
-class FollowUpBySentList(unittest.TestCase):
+class FollowUpBySentList(_TempLog):
     """Профиль открываем только у тех, кого нет среди висящих приглашений."""
 
     def rec(self, slug):
@@ -349,6 +364,38 @@ class FollowUpBySentList(unittest.TestCase):
             main.follow_up_accepted(page, 10, set(),
                                     KnownConversations(names={"nobody at all"}, ok=True))
         log.assert_not_called()
+
+
+class UnconfirmedInvites(_TempLog):
+    """Профиль не показал Pending, а приглашение ушло — вернуть в очередь."""
+
+    def test_sent_invite_returns_to_queue(self):
+        logger.init_log()
+        job = {"company": "Halian", "title": "Business Analyst", "url": "https://x/jobs/view/1/",
+               "direction": "ba"}
+        fail = "Клик прошёл, но LinkedIn не показал Pending — запрос НЕ отправлен"
+        for slug in ("mairaj-khan", "really-not-sent"):
+            logger.write_log(dict(job, recruiter_name=slug.replace("-", " ").title(),
+                                  recruiter_url=f"https://www.linkedin.com/in/{slug}/",
+                                  contact_type="hr"), "письмо", False, fail, "")
+        self.assertEqual(logger.get_pending_connect_records(), [])     # выпали из очереди
+        page = mock.Mock()
+        with mock.patch.object(main, "fetch_pending_invitations",
+                               lambda *_: PendingInvites({"mairaj-khan"}, 1, ok=True)), \
+             contextlib.redirect_stdout(io.StringIO()):
+            main.follow_up_accepted(page, 10, set(),
+                                    KnownConversations(names={"nobody at all"}, ok=True))
+        queue = {r["url"]: r for r in logger.get_pending_connect_records()}
+        # среди висящих — вернулся в очередь, с письмом и типом контакта
+        self.assertIn("https://www.linkedin.com/in/mairaj-khan/", queue)
+        self.assertEqual(queue["https://www.linkedin.com/in/mairaj-khan/"]["contact_type"], "hr")
+        self.assertEqual(queue["https://www.linkedin.com/in/mairaj-khan/"]["message"], "письмо")
+        # не среди висящих — приглашение и правда не ушло, в очередь не ставим
+        self.assertNotIn("https://www.linkedin.com/in/really-not-sent/", queue)
+        # возвращённое — «ожидает», в недельный лимит сегодня не идёт
+        self.assertEqual(logger.get_connects_last_week(), 0)
+        self.assertEqual(logger.get_unconfirmed_connect_records()[0]["recruiter_url"],
+                         "https://www.linkedin.com/in/really-not-sent/")
 
 
 if __name__ == "__main__":

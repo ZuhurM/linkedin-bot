@@ -42,6 +42,7 @@ from linkedin_sender import (send_connection_request, fetch_conversation_names,
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary, get_final_failure_urls,
+                    get_unconfirmed_connect_records,
                     load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit)
 
 
@@ -140,7 +141,8 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
               f"не по текущему направлению:")
         for r in skipped:
             print(f"     • {r['name'][:26]:28} — {r.get('job_title','')[:44]}")
-    if not records:
+    unconfirmed = get_unconfirmed_connect_records()
+    if not records and not unconfirmed:
         return 0, 0
 
     # Кому приглашение ещё висит — одной страницей вместо захода на каждый
@@ -155,6 +157,27 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
     else:
         print(f"   ⚠️ собрано {len(pending)} из {pending.total if pending.total is not None else '?'}"
               f" — остальных проверю по профилям, как раньше")
+
+    # Профиль не показал Pending, а приглашение ушло: человек среди висящих.
+    # Возвращаем его в очередь — иначе, приняв приглашение, он не получил
+    # бы письма. Присутствию в списке верим и при неполном списке.
+    for row in unconfirmed:
+        if row["recruiter_url"] not in pending:
+            continue
+        print(f"   🤝 {row['recruiter'][:32]} — приглашение всё-таки ушло "
+              f"(есть среди висящих), ставлю в очередь")
+        write_log({"company": row.get("company", "—"), "title": row.get("job_title", "—"),
+                   "url": row.get("job_url", "—"), "location": row.get("location", "—"),
+                   "recruiter_name": row["recruiter"], "recruiter_url": row["recruiter_url"],
+                   "contact_type": row.get("contact_type", ""),
+                   "direction": row.get("direction", "")},
+                  # «⏸ ожидает», а не новый connect: приглашение отправлено
+                  # раньше, в недельный лимит сегодняшним днём оно не идёт
+                  row.get("message", ""), True,
+                  "Приглашение найдено среди висящих — отправлено, хотя профиль не показал "
+                  "Pending", "pending")
+    if not records:
+        return 0, 0
     waiting = [r for r in records if r["url"] in pending]
     records = [r for r in records if r["url"] not in pending]
     today = date.today()

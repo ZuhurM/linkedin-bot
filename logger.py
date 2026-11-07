@@ -246,6 +246,35 @@ def get_pending_connect_records() -> list:
         rec["invited"] = invited.get(url, "")
     return list(best.values())
 
+# Причина отказа, когда клик по отправке прошёл, а профиль Pending не
+# показал. Приглашение при этом часто всё-таки уходит (см. ниже).
+UNCONFIRMED_CONNECT_MARKER = "не показал Pending"
+
+
+def get_unconfirmed_connect_records() -> list:
+    """Контакты, чью последнюю попытку бот записал как «Pending не показан».
+
+    04.11 и 07.11 так записали двоих, а оба приглашения ушли: у одного
+    профиль показал Pending с опозданием, у другого не показывает вовсе —
+    статус спрятан в меню. С записью «❌» человек не попадает в очередь
+    дожима: примет приглашение — письма не получит. Сверка — по списку
+    висящих приглашений (см. main.follow_up_accepted).
+
+    Возвращает строки лога (dict) — последнюю запись по каждому такому URL.
+    """
+    if not os.path.exists(LOG_FILE):
+        return []
+    last = {}
+    with open(LOG_FILE, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            url = row.get("recruiter_url", "")
+            if url and url != "—":
+                last[url] = row
+    return [row for row in last.values()
+            if (row.get("status") or "").startswith("❌")
+            and UNCONFIRMED_CONNECT_MARKER in (row.get("reason") or "")]
+
+
 def get_connects_last_week() -> int:
     """Сколько connect-запросов успешно ушло за последние 7 дней.
 
