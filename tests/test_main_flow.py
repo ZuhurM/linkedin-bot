@@ -380,11 +380,14 @@ class UnconfirmedInvites(_TempLog):
                                   contact_type="hr"), "письмо", False, fail, "")
         self.assertEqual(logger.get_pending_connect_records(), [])     # выпали из очереди
         page = mock.Mock()
+        sent_urls = set()
         with mock.patch.object(main, "fetch_pending_invitations",
                                lambda *_: PendingInvites({"mairaj-khan"}, 1, ok=True)), \
              contextlib.redirect_stdout(io.StringIO()):
-            main.follow_up_accepted(page, 10, set(),
+            main.follow_up_accepted(page, 10, sent_urls,
                                     KnownConversations(names={"nobody at all"}, ok=True))
+        # фаза вакансий в этом же прогоне не должна счесть его новым
+        self.assertEqual(sent_urls, {"https://www.linkedin.com/in/mairaj-khan/"})
         queue = {r["url"]: r for r in logger.get_pending_connect_records()}
         # среди висящих — вернулся в очередь, с письмом и типом контакта
         self.assertIn("https://www.linkedin.com/in/mairaj-khan/", queue)

@@ -176,6 +176,8 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
                   row.get("message", ""), True,
                   "Приглашение найдено среди висящих — отправлено, хотя профиль не показал "
                   "Pending", "pending")
+        # sent_urls собран до сверки: без этого фаза вакансий сочтёт его новым
+        sent_urls.add(row["recruiter_url"])
     if not records:
         return 0, 0
     waiting = [r for r in records if r["url"] in pending]
