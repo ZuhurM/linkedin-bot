@@ -275,6 +275,10 @@ class CompanyCheck(unittest.TestCase):
         # раньше выходило «uae», под которое подходит почти любой профиль
         for junk in ("UAE", "Abu Dhabi", "Hybrid", "Dubai, UAE"):
             self.assertEqual(lsr._company_key(junk), "", junk)
+        # 11.11: скрытый работодатель — «confidential» есть у кого угодно
+        for hidden in ("Confidential", "Confidential Company", "Stealth Startup",
+                       "Undisclosed", "Anonymous Client"):
+            self.assertEqual(lsr._company_key(hidden), "", hidden)
 
     def test_no_people_search_without_a_company(self):
         page = mock.Mock()

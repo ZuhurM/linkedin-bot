@@ -676,6 +676,11 @@ _COMPANY_STOPWORDS = {
     "abu", "dhabi", "sharjah", "ajman", "hybrid", "remote", "on-site", "onsite",
 }
 
+# Заглушки вместо названия: работодатель скрыт. 11.11 вакансия «Confidential»
+# дала ключ «confidential» — под него подходит любой, кто скрыл своего
+# работодателя, и приглашения ушли людям, не связанным с вакансией.
+_COMPANY_PLACEHOLDERS = {"confidential", "undisclosed", "stealth", "anonymous"}
+
 
 def _company_key(company: str) -> str:
     """Опорное слово названия компании для сверки с карточкой человека.
@@ -687,7 +692,10 @@ def _company_key(company: str) -> str:
     возвращалось само название: из «UAE» выходил ключ «uae», которому
     соответствует почти любой профиль в ОАЭ.
     """
-    for w in re.findall(r"[\w&.-]+", (company or "").lower()):
+    words = re.findall(r"[\w&.-]+", (company or "").lower())
+    if any(w in _COMPANY_PLACEHOLDERS for w in words):
+        return ""
+    for w in words:
         if len(w) >= 3 and w not in _COMPANY_STOPWORDS:
             return w
     return ""
