@@ -269,8 +269,16 @@ class CompanyCheck(unittest.TestCase):
     def test_key(self):
         self.assertEqual(lsr._company_key("LanceSoft Middle East"), "lancesoft")
         self.assertEqual(lsr._company_key("The Emirates Group"), "emirates")
-        self.assertEqual(lsr._company_key("IHG Hotels & Resorts"), "ihg")
+        self.assertEqual(lsr._company_key("IHG Hotels & Resorts"), "ihg hotels")
         self.assertEqual(lsr._company_key(""), "")
+        # 13.11: одно слово ловило чужих — теперь фраза
+        for company, key in (("Trades App", "trades app"), ("AD Ports Group", "ad ports"),
+                             ("Robert Walters", "robert walters"),
+                             ("First Abu Dhabi Bank (FAB)", "first abu"),
+                             ("Halian | Managed Services, Recruitment Agency", "halian"),
+                             ("General Pension and Social Security Authority", "general pension"),
+                             ("Dicetek LLC", "dicetek"), ("e& (etisalat and)", "e&")):
+            self.assertEqual(lsr._company_key(company), key, company)
         # 04.11: криво разобранная карточка дала компанию «UAE» — ключа нет,
         # раньше выходило «uae», под которое подходит почти любой профиль
         for junk in ("UAE", "Abu Dhabi", "Hybrid", "Dubai, UAE"):
@@ -293,6 +301,62 @@ class CompanyCheck(unittest.TestCase):
         self.assertFalse(lsr._works_at({"raw": "A\nHR\nPast: Recruiter at talabat"}, "talabat"))
         self.assertTrue(lsr._works_at({"raw": "N\nSenior Recruiter, LanceSoft Inc"}, "LanceSoft Middle East"))
         self.assertFalse(lsr._works_at({"raw": ""}, "talabat"))
+
+    def card(self, name, *lines):
+        return {"name": name, "raw": "\n\n".join((name,) + lines)}
+
+    def test_works_at_real_cards(self):
+        # 13.11: карточки из живого поиска — эти люди в компании вакансии
+        same = [
+            ("AD Ports Group", self.card("Salwa Almashjari", "• 2nd",
+             "HR Specialist @ AD Ports Group | Psychology Background",
+             "Abu Dhabi Emirate, United Arab Emirates", "Pending",
+             "Current: Employee Engagement Specialist at AD Ports Group")),
+            ("TOPPAN Security", self.card("Vivek Melath", "HR Coordinator at Toppan Security",
+                                          "Sharjah Emirate, United Arab Emirates")),
+            ("Huda Beauty", self.card("Jannet Braganza",
+                                      "Talent Acquisition Specialist at Huda Beauty 💄",
+                                      "Dubai, United Arab Emirates")),
+            ("Analog", self.card("David Wilson", "Talent Partner @ Analog | Ex-Stripe, Ex-Google",
+                                 "United Arab Emirates")),
+            ("United Arab Emirates University, Department of IT", self.card(
+                "Bashayer Al Nuaimi", "Strategic Business Analyst at United Arab Emirates University",
+                "Al Ain, Abu Dhabi Emirate, United Arab Emirates")),
+            ("Etihad", self.card("R", "Recruiter at Etihad Airways", "Abu Dhabi")),
+            ("The Emirates Group", self.card("C", "Talent Acquisition at Emirates Group", "Dubai")),
+        ]
+        for company, person in same:
+            self.assertTrue(lsr._works_at(person, company), (company, person["name"]))
+
+    def test_works_at_rejects_word_matches(self):
+        # 13.11: этих бот принял за сотрудников, а они работают в другом месте
+        other = [
+            ("Trades App", self.card("Alexandra I", "• 2nd", "Construction Recruiter",
+             "Greater Tampa Bay Area", "Current: National Skilled Trades Recruiter at LEAD")),
+            ("Trades App", self.card("Remmie Jane M.", "Global Recruiter | Skilled Trades Hiring",
+                                     "Current: Recruiter at SiteWorker")),
+            # имя человека — не компания
+            ("Robert Walters", self.card("Robert James", "GCC Recruitment Specialist at Xpertise",
+                                         "Naresh Pattar & Thomas O’Connell are mutual connections")),
+            ("First Abu Dhabi Bank (FAB)", self.card("Irina Bauere", "Recruiter-Talent First",
+                                                     "Current: Professional Recruiter at Talent First")),
+            ("Analog", self.card("Priyabrata Sinha", "Principal Project Manager at Analog Devices")),
+            ("Emirates Flight Catering", self.card("Harshita Singh", "Project Manager || PMO",
+                                                   "Current: PMO at Emirates NBD")),
+            ("Emirates Flight Catering", self.card("Bincy Varghese", "HR Business Partner",
+                                                   "Current: HR at Emirates American School")),
+            # местоположение — у любого жителя ОАЭ
+            ("The Emirates Group", self.card("A", "Recruiter", "Dubai, United Arab Emirates")),
+            ("United Arab Emirates University", self.card("Ani Minasyan", "Recruiter",
+             "Yerevan, Armenia", "Current: United Methodist Committee on Relief")),
+            ("General Pension and Social Security Authority", self.card(
+                "Andrew Kuznetsov", "General Manager at TiSO Middle East")),
+            # общие знакомые и «Past:» — не место работы
+            ("Halian", self.card("B", "Recruiter", "Halian Recruiter and 3 other mutual connections")),
+            ("Halian", self.card("B", "Recruiter", "Past: Recruiter at Halian")),
+        ]
+        for company, person in other:
+            self.assertFalse(lsr._works_at(person, company), (company, person["name"]))
 
 
 class Names(unittest.TestCase):

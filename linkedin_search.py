@@ -674,7 +674,31 @@ _COMPANY_STOPWORDS = {
     # места и формат работы — попадают в «компанию», когда карточка
     # разобралась криво (04.11: «UAE», «Hybrid»)
     "abu", "dhabi", "sharjah", "ajman", "hybrid", "remote", "on-site", "onsite",
+    # юридические хвосты
+    "pjsc", "psc", "plc", "wll", "lle", "fz", "fz-llc", "gmbh", "pte", "pvt", "l.l.c",
 }
+
+# Слова, которыми название компании в карточке может продолжаться, не
+# становясь другой компанией: «Etihad» → «Etihad Airways», «Mashreq» →
+# «Mashreq Bank». «Analog Devices» и «Emirates NBD» — уже другие компании.
+_COMPANY_TAILS = _COMPANY_STOPWORDS | {
+    "airways", "airline", "airlines", "bank", "technologies", "technology", "tech",
+    "solutions", "services", "consulting", "digital", "careers", "recruitment",
+}
+
+# До разделителя — название, после — пояснение:
+# «Halian | Managed Services, …», «First Abu Dhabi Bank (FAB)».
+_COMPANY_CUT = re.compile(r"\s[-–—]\s|[|,(]")
+
+# Местоположение есть в каждой карточке («Dubai, United Arab Emirates»).
+# Вычищаем его, только когда это конец строки: «…at United Arab Emirates
+# University» — уже место работы.
+_CARD_GEO = re.compile(
+    r"\b(?:united arab emirates|(?:abu dhabi|dubai|sharjah|ajman|ras al khaimah"
+    r"|fujairah|umm al quwain) emirate)\b(?!\s*[\w&])")
+
+# Строки карточки, где название компании ничего не значит
+_CARD_SKIP = ("past", "summary", "certifications", "skills")
 
 # Заглушки вместо названия: работодатель скрыт. 11.11 вакансия «Confidential»
 # дала ключ «confidential» — под него подходит любой, кто скрыл своего
@@ -682,23 +706,61 @@ _COMPANY_STOPWORDS = {
 _COMPANY_PLACEHOLDERS = {"confidential", "undisclosed", "stealth", "anonymous"}
 
 
+def _company_words(company: str) -> list:
+    """Слова названия без пояснений, артиклей и хвостов («Group», «LLC», «UAE»)."""
+    name = _COMPANY_CUT.split((company or "").lower(), 1)[0]
+    words = re.findall(r"[\w&.-]+", name)
+    while words and words[0] in ("the", "a", "an"):
+        words.pop(0)
+    while words and (words[-1] in _COMPANY_STOPWORDS or not re.search(r"\w", words[-1])):
+        words.pop()
+    return words
+
+
 def _company_key(company: str) -> str:
-    """Опорное слово названия компании для сверки с карточкой человека.
+    """Опорная фраза названия компании для сверки с карточкой человека.
 
-    "LanceSoft Middle East" в карточке обычно выглядит как "LanceSoft Inc",
-    поэтому сверяем по первому значимому слову, а не по полному названию.
+    Фраза — всё до первого значимого слова и ещё одно слово после него:
+    «AD Ports Group» → «ad ports», «Trades App» → «trades app». Одно
+    слово ловило чужих: под «trades» подошёл «Skilled Trades Recruiter»,
+    под «robert» (Robert Walters) — любой Роберт, под «first» (First Abu
+    Dhabi Bank) — рекрутер из «Talent First». «LanceSoft Middle East» —
+    «lancesoft»: хвост вроде «Middle East» в карточке часто другой.
 
-    Значимого слова нет — пустая строка, и людей не ищем вовсе. Раньше
-    возвращалось само название: из «UAE» выходил ключ «uae», которому
-    соответствует почти любой профиль в ОАЭ.
+    Значимого слова нет или компания скрыта — пустая строка, и людей не
+    ищем вовсе: из «UAE» выходил ключ «uae», из «Confidential» —
+    «confidential», и под них подходит кто угодно.
     """
-    words = re.findall(r"[\w&.-]+", (company or "").lower())
-    if any(w in _COMPANY_PLACEHOLDERS for w in words):
+    all_words = re.findall(r"[\w&.-]+", (company or "").lower())
+    if any(w in _COMPANY_PLACEHOLDERS for w in all_words):
         return ""
-    for w in words:
-        if len(w) >= 3 and w not in _COMPANY_STOPWORDS:
-            return w
+    words = _company_words(company)
+    for i, w in enumerate(words):
+        # «e&» (бывший Etisalat) — короткое, но название
+        if (len(w) >= 3 or "&" in w) and w not in _COMPANY_STOPWORDS:
+            return " ".join(words[:i + 2])
     return ""
+
+
+def _mentions_company(line: str, company: str) -> bool:
+    """Есть ли в строке карточки название компании целыми словами.
+
+    Если фраза — всё название («Analog», «Emirates»), следом не должно
+    идти слово, делающее из неё другую компанию: «Analog Devices»,
+    «Emirates NBD». «Etihad Airways», «LanceSoft Inc» — та же компания.
+    """
+    key = _company_key(company)
+    if not key:
+        return False
+    whole = key == " ".join(_company_words(company))
+    pattern = r"(?<![\w&])" + r"\s+".join(map(re.escape, key.split())) + r"(?![\w&])"
+    for m in re.finditer(pattern, line):
+        if not whole:
+            return True
+        nxt = re.match(r"\s+([\w&][\w&.-]*)", line[m.end():])
+        if not nxt or nxt.group(1) in _COMPANY_TAILS:
+            return True
+    return False
 
 
 def _works_at(person: dict, company: str) -> bool:
@@ -707,17 +769,24 @@ def _works_at(person: dict, company: str) -> bool:
     Параметр company= в поиске людей LinkedIn не фильтрует (проверено на
     трёх компаниях: компания упоминалась у 5 найденных из 15, остальные —
     рекрутеры откуда угодно, в том числе из своей сети). Поэтому сверяем
-    сами по тексту карточки. Строки "Past: ..." не считаем — бывший
-    сотрудник реферал не сделает.
+    сами по тексту карточки.
+
+    Не считаем строки, где название ничего не говорит о работе человека:
+    имя, «Past: …» (бывший сотрудник реферал не сделает), общих знакомых,
+    выдержки из About/навыков. Местоположение вычищаем: иначе «emirates»
+    и «united» совпадали с «United Arab Emirates» у любого жителя ОАЭ.
     """
-    key = _company_key(company)
-    if not key:
+    if not _company_key(company):
         return False
-    for line in (person.get("raw") or "").split("\n"):
-        line = line.strip().lower()
-        if not line or line.startswith("past"):
+    name = (person.get("name") or "").strip().lower()
+    lines = [l.strip().lower() for l in (person.get("raw") or "").split("\n")]
+    lines = [l for l in lines if l]
+    for i, line in enumerate(lines):
+        if (name and (line == name or line.startswith(name + " "))) or (not name and i == 0):
             continue
-        if key in line:
+        if line.startswith(_CARD_SKIP) or "mutual connection" in line:
+            continue
+        if _mentions_company(_CARD_GEO.sub(" ", line), company):
             return True
     return False
 

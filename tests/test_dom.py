@@ -139,7 +139,7 @@ class JobPageCompany(_Browser):
                               f'<a href="/company/jex/"><div>{name}</div><div>5,000 followers</div></a>'
                               "</main>")
         self.assertEqual(self.page.evaluate(lsr._JOB_COMPANY_JS), name)
-        self.assertEqual(lsr._company_key(name), "jex")
+        self.assertEqual(lsr._company_key(name), "jex recruitment")
 
     def test_company_from_title_when_no_link(self):
         self.page.set_content("<title>Business Analyst | Nortal | LinkedIn</title><main></main>")
