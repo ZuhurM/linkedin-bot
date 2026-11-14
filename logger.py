@@ -95,6 +95,13 @@ def write_log(job: dict, message: str, status: bool, reason: str = "", action: s
     elif action == "closed":
         # Снят с очереди: писать ему не будем (см. get_closed_urls).
         human_status = "🗄 Закрыт (не пишем)"
+    elif action == "reply":
+        # Человек ответил на письмо; в колонке message — его ответ, как
+        # его показывает список переписок (см. main.record_replies).
+        human_status = "💬 Ответил"
+    elif action == "talk":
+        # После письма бота в переписке есть твоё сообщение: разговор шёл.
+        human_status = "💬 Был разговор"
     elif not status:
         human_status = "❌ Ошибка"
     elif delivered:
@@ -200,7 +207,80 @@ def print_summary():
     print(f"   Сегодня доставлено сообщений: {today_actions}")
     print(f"   Всего доставлено сообщений: {messaged}")
     print(f"   Ждут принятия приглашения: {pending}")
+    stats = reply_stats()
+    if stats["letters"]:
+        share = round(100 * stats["replied"] / stats["letters"])
+        parts = ", ".join(f"{label} {got}/{total}" for label, got, total in stats["by_type"])
+        print(f"   Ответили на письма: {stats['replied']} из {stats['letters']} ({share}%)"
+              + (f" — {parts}" if parts else ""))
     print(f"   Лог сохранён в: {LOG_FILE}")
+
+def get_delivered_letters() -> dict:
+    """{url: запись} по людям, которым письмо доставлено, — первое письмо каждому.
+
+    Тип контакта и направление берутся из любой строки человека: у письма
+    после принятия приглашения они записаны не всегда, а у приглашения есть.
+    """
+    if not os.path.exists(LOG_FILE):
+        return {}
+    letters, extra = {}, {}
+    with open(LOG_FILE, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            url = row.get("recruiter_url", "")
+            if not url or url == "—":
+                continue
+            for field in ("contact_type", "direction"):
+                if row.get(field):
+                    extra.setdefault(url, {})[field] = row[field]
+            if (row.get("status") or "").startswith("✅") and url not in letters:
+                letters[url] = {
+                    "url": url, "name": row.get("recruiter", ""),
+                    "company": row.get("company", ""), "job_title": row.get("job_title", ""),
+                    "job_url": row.get("job_url", ""), "date": row.get("date", ""),
+                    "message": row.get("message", "") or "",
+                }
+    for url, rec in letters.items():
+        rec["contact_type"] = extra.get(url, {}).get("contact_type", "")
+        rec["direction"] = extra.get(url, {}).get("direction", "")
+    return letters
+
+
+def get_replies() -> dict:
+    """{url: {"kind": "reply" | "talk", "date"}} — кто ответил на письмо.
+
+    Последняя отметка по человеку; дата — день, когда бот её поставил.
+    Отметок обычно одна, вторая появляется, когда «был разговор» сменяется
+    увиденным ответом (см. main.record_replies).
+    """
+    if not os.path.exists(LOG_FILE):
+        return {}
+    replies = {}
+    with open(LOG_FILE, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            url = row.get("recruiter_url", "")
+            if url and url != "—" and (row.get("status") or "").startswith("💬"):
+                replies[url] = {
+                    "kind": "talk" if (row.get("action") or "") == "talk" else "reply",
+                    "date": row.get("date", "")}
+    return replies
+
+
+# Как называть тип контакта в сводке
+CONTACT_LABELS = (("recruiter", "рекрутеры вакансий"), ("hr", "HR"),
+                  ("referral", "коллеги"), ("", "тип не записан"))
+
+
+def reply_stats() -> dict:
+    """Сколько писем и ответов: {"letters", "replied", "by_type": [(подпись, ответов, писем)]}."""
+    letters, replies = get_delivered_letters(), get_replies()
+    by_type = []
+    for key, label in CONTACT_LABELS:
+        urls = [u for u, r in letters.items() if (r["contact_type"] or "") == key]
+        if urls:
+            by_type.append((label, sum(u in replies for u in urls), len(urls)))
+    return {"letters": len(letters), "replied": sum(u in replies for u in letters),
+            "by_type": by_type}
+
 
 def get_pending_connect_records() -> list:
     """Кому ушёл connect и кто ещё не получил сообщение.

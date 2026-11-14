@@ -71,7 +71,7 @@ class MainFlow(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def run_main(self, *, connects_week=0, jobs=(), people=(), results=(), convos=None,
-                 model_ok=True):
+                 model_ok=True, company_people=None):
         """Прогон main() с подменами → (вывод, кому ушли обращения, сбор вакансий).
 
         Подменённый дожим лежит в self.follow_up, запуск браузера — в
@@ -91,6 +91,9 @@ class MainFlow(unittest.TestCase):
             convos = KnownConversations(names={"someone else entirely"}, ok=True)
         self.follow_up = mock.Mock(return_value=(0, 0))
         collect = mock.Mock(return_value=[dict(j) for j in jobs])
+        # поиск людей в компании: company_people(hr) → список; по умолчанию никого
+        self.company_search = mock.Mock(
+            side_effect=lambda page, job, hr=True: list((company_people or (lambda hr: []))(hr)))
         patches = {
             "WORK_HOURS_START": 0, "WORK_HOURS_END": 24,
             "MIN_DELAY_SECONDS": 0, "MAX_DELAY_SECONDS": 0,
@@ -108,7 +111,9 @@ class MainFlow(unittest.TestCase):
             "load_job_page": lambda *_: True,
             "assess_fit": lambda *_: {"verdict": "fit", "reason": ""},
             "hiring_team_from_page": lambda *_: [dict(p) for p in people],
+            "find_company_contacts": self.company_search,
             "generate_message": lambda **_: "text",
+            "generate_referral_message": lambda **_: "text",
             "send_connection_request": send,
             "is_blocked": lambda *_: False,
         }
@@ -175,6 +180,49 @@ class ConversationList(MainFlow):
             self.assertTrue(main.conversations_look_complete(470))     # пара в архиве
             self.assertFalse(main.conversations_look_complete(400))    # от 470 — обрыв
         self.assertIn('"count": 470', Path(main.CONVOS_STATE_FILE).read_text())
+
+
+class PeerNextToRecruiters(MainFlow):
+    PEER = {"name": "Peer Colleague", "url": "https://www.linkedin.com/in/peer/",
+            "role": "Business Analyst", "contact_type": "referral"}
+    HR = {"name": "Hr Person", "url": "https://www.linkedin.com/in/hr/",
+          "role": "Recruiter", "contact_type": "hr"}
+
+    def people(self, hr):
+        return [self.PEER] if not hr else [self.HR, self.PEER]
+
+    def logged(self):
+        with open(logger.LOG_FILE, encoding="utf-8") as f:
+            return {r["recruiter_url"].rstrip("/").rsplit("/", 1)[1]: r["contact_type"]
+                    for r in __import__("csv").DictReader(f)}
+
+    def test_peer_is_added_to_the_hiring_team(self):
+        # 15.11: с рекрутерами вакансий разговор не завязался ни разу (0 из 16),
+        # с коллегами — 13 из 31; раньше при рекрутерах коллегу не искали
+        out, sent, _ = self.run_main(jobs=[_job(1)], people=[_person(1)],
+                                     results=[CONNECT, CONNECT], company_people=self.people)
+        self.assertEqual(sent, ["https://www.linkedin.com/in/p1/",
+                                "https://www.linkedin.com/in/peer/"])
+        self.assertEqual(self.company_search.call_args.kwargs, {"hr": False})   # без второго HR
+        self.assertEqual(self.logged(), {"p1": "recruiter", "peer": "referral"})
+
+    def test_no_peer_found_keeps_the_recruiters(self):
+        out, sent, _ = self.run_main(jobs=[_job(1)], people=[_person(1)], results=[CONNECT])
+        self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
+        self.assertNotIn("HR в компании не найден", out)
+
+    def test_recruiter_found_again_as_peer_is_written_once(self):
+        same = dict(_person(1), contact_type="referral")
+        out, sent, _ = self.run_main(jobs=[_job(1)], people=[_person(1)], results=[CONNECT],
+                                     company_people=lambda hr: [same])
+        self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
+
+    def test_without_hiring_team_hr_and_peer_as_before(self):
+        out, sent, _ = self.run_main(jobs=[_job(1)], people=[], results=[CONNECT, CONNECT],
+                                     company_people=self.people)
+        self.assertEqual(sent, ["https://www.linkedin.com/in/hr/",
+                                "https://www.linkedin.com/in/peer/"])
+        self.assertEqual(self.company_search.call_args.kwargs, {})
 
 
 class FailStreak(MainFlow):
@@ -399,6 +447,92 @@ class UnconfirmedInvites(_TempLog):
         self.assertEqual(logger.get_connects_last_week(), 0)
         self.assertEqual(logger.get_unconfirmed_connect_records()[0]["recruiter_url"],
                          "https://www.linkedin.com/in/really-not-sent/")
+
+
+class ReplyTracking(_TempLog):
+    """Кто ответил на письмо — по списку переписок, без захода в диалоги."""
+
+    LETTER = "Hi there,\n\nI came across the Business Analyst role at Acme and would like to apply."
+
+    def setUp(self):
+        super().setUp()
+        logger.init_log()
+
+    def letter(self, name, kind="referral", slug=None):
+        slug = slug or name.lower().replace(" ", "-").replace(".", "")
+        logger.write_log({"company": "Acme", "title": "Business Analyst",
+                          "url": "https://x/jobs/view/1/", "recruiter_name": name,
+                          "recruiter_url": f"https://www.linkedin.com/in/{slug}/",
+                          "contact_type": kind, "direction": "ba"},
+                         self.LETTER, True, "ok", "message")
+
+    def run_replies(self, previews):
+        known = KnownConversations(names=set(previews), ok=True, previews=previews)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main.record_replies(known)
+        return out.getvalue()
+
+    def marks(self):
+        with open(logger.LOG_FILE, encoding="utf-8") as f:
+            return [(r["recruiter"], r["action"], r["message"])
+                    for r in __import__("csv").DictReader(f) if r["status"].startswith("💬")]
+
+    def test_reply_talk_and_silence(self):
+        for name in ("Replied Person", "Talked Person", "Silent Person", "Not Listed"):
+            self.letter(name)
+        out = self.run_replies({"replied person": "Replied: Sure, send your CV",
+                                "talked person": "You: Thank you!",
+                                "silent person": "You sent an attachment"})
+        self.assertEqual(self.marks(), [("Replied Person", "reply", "Replied: Sure, send your CV"),
+                                        ("Talked Person", "talk", "")])
+        self.assertIn("Новые ответы на письма: 1", out)
+        self.assertIn("Sure, send your CV", out)
+        self.assertIn("Talked Person", out)
+        self.assertNotIn("Silent Person", out)
+        self.assertEqual(logger.reply_stats()["replied"], 2)
+
+    def test_marked_once_and_reminded_while_unanswered(self):
+        self.letter("Replied Person")
+        previews = {"replied person": "Replied: Sure, send your CV"}
+        self.run_replies(previews)
+        out = self.run_replies(previews)                 # следующий прогон
+        self.assertEqual(len(self.marks()), 1)           # вторая отметка не пишется
+        self.assertNotIn("Новые ответы", out)
+        self.assertIn("ты им пока не написал: Replied Person", out)
+        # ты ответил — напоминание уходит, отметка остаётся
+        out = self.run_replies({"replied person": "You: Sent, thanks"})
+        self.assertEqual(out, "")
+        self.assertEqual(len(self.marks()), 1)
+
+    def test_talk_becomes_reply_when_the_answer_is_seen(self):
+        self.letter("Talked Person")
+        self.run_replies({"talked person": "You: Thank you!"})
+        out = self.run_replies({"talked person": "Talked: Call me tomorrow"})
+        self.assertEqual([m[1] for m in self.marks()], ["talk", "reply"])
+        self.assertIn("Новые ответы на письма: 1", out)
+        self.assertEqual(logger.reply_stats()["replied"], 1)     # человек один
+        self.run_replies({"talked person": "Talked: Call me tomorrow"})
+        self.assertEqual(len(self.marks()), 2)
+
+    def test_two_people_with_one_name_are_not_guessed(self):
+        self.letter("Mohammed Imran", slug="mohammed-imran-1")
+        self.letter("Mohammed Imran", slug="mohammed-imran-2")
+        self.assertEqual(self.run_replies({"mohammed imran": "Mohammed: Hello"}), "")
+        self.assertEqual(self.marks(), [])
+
+    def test_dirty_name_from_search_is_matched(self):
+        self.letter("Bogdan K. is open to workBogdan K.", slug="bogdan-k")
+        self.run_replies({"bogdan klimenko": "Bogdan: Спасибо!"})
+        self.assertEqual([m[1] for m in self.marks()], ["reply"])
+
+
+class ReplyTrackingInRun(MainFlow):
+    def test_broken_tracking_does_not_stop_the_run(self):
+        with mock.patch.object(main, "record_replies", side_effect=RuntimeError("boom")):
+            out, sent, _ = self.run_main(jobs=[_job(1)], people=[_person(1)], results=[CONNECT])
+        self.assertIn("Ответы на письма не посчитаны", out)
+        self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
 
 
 if __name__ == "__main__":

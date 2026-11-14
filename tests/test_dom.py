@@ -247,6 +247,48 @@ class SentInvitations(_Browser):
         self.assertEqual(len(got), 10)
 
 
+def _messaging_page(rows):
+    """Список переписок: скроллящийся блок со строками, как у LinkedIn 15.11."""
+    def li(lines):
+        return "<li>" + "".join(f"<div>{line}</div>" for line in lines) + "</li>"
+    tail = [". Press return to go to conversation details",
+            "Open the options list in your conversation with them"]
+    return ('<nav><ul><li>Home</li><li>Jobs</li></ul></nav>'
+            '<div style="height:150px; overflow-y:auto"><ul>'
+            + "".join(li(r + tail) for r in rows) + "</ul></div>")
+
+
+class ConversationList(_Browser):
+    ROWS = [
+        ["Subhan Ali", "Nov 13", "Nov 13", "You sent an attachment"],
+        ["Status is reachable", "Mishiko Lazariia", "Jan 20, 2024", "Jan 20, 2024",
+         "You: Absolutely!"],
+        ["Joy Bhowmick", "Sep 6", "Sep 6", "Joy: Hi"],
+        ["Status is online", "Sharad Dube", "3:22 PM", "3:22 PM", "Sharad: Oh ok",
+         ". Active conversation"],
+    ]
+
+    def read(self, rows):
+        self.page.set_content(_messaging_page(rows))
+        box = self.page.evaluate_handle(ls._FIND_CONVERSATION_BOX_JS)
+        self.assertIsNotNone(box.as_element())
+        return {r["name"]: ls._row_preview(r["lines"]) for r in box.evaluate(ls._READ_ROWS_JS)}
+
+    def test_rows_and_last_messages(self):
+        self.assertEqual(self.read(self.ROWS), {
+            "Subhan Ali": "You sent an attachment",
+            # до 15.11 строки с годом в дате диалогами не считались — 71 из 563
+            "Mishiko Lazariia": "You: Absolutely!",
+            "Joy Bhowmick": "Joy: Hi",
+            "Sharad Dube": "Sharad: Oh ok",
+        })
+
+    def test_list_of_old_conversations_is_found(self):
+        # все переписки прошлых лет: контейнер опознаётся и по датам с годом
+        old = [[f"Old Friend{n}", "Mar 3, 2025", "Mar 3, 2025", "You: Hello"] for n in range(6)]
+        self.assertEqual(len(self.read(old)), 6)
+
+
 COMPOSER = ('<main><div class="msg-form__contenteditable" '
             'contenteditable="true" role="textbox"></div></main>')
 

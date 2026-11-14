@@ -98,6 +98,58 @@ class KnownConversationsTest(unittest.TestCase):
         self.assertTrue(ls.already_in_conversations("", good))
 
 
+class Replies(unittest.TestCase):
+    """Ответы на письма — по последнему сообщению диалога в списке переписок."""
+
+    TAIL = [". Press return to go to conversation details",
+            "Open the options list in your conversation with Jane Roe"]
+
+    def test_row_preview(self):
+        # формы строк списка на 15.11 (563 из 563)
+        rows = {
+            "You sent an attachment": ["Jane Roe", "Nov 13", "Nov 13", "You sent an attachment"],
+            "You: Thanks Jane": ["Status is reachable", "Jane Roe", "Jul 31, 2024",
+                                 "Jul 31, 2024", "You: Thanks Jane"],
+            "Jane: Hi": ["Status is online", "Jane Roe", "3:22 PM", "3:22 PM", "Jane: Hi"],
+        }
+        for want, lines in rows.items():
+            self.assertEqual(ls._row_preview(lines + self.TAIL), want)
+        # у открытого диалога — лишняя служебная строка перед подсказкой
+        self.assertEqual(ls._row_preview(["Jane Roe", "Nov 13", "Nov 13", "Jane: Oh ok",
+                                          ". Active conversation"] + self.TAIL), "Jane: Oh ok")
+        self.assertEqual(ls._row_preview(["Jane Roe", "Nov 13"] + self.TAIL), "")
+
+    def test_reply_kind(self):
+        letter = "Hi Jane,\n\nI came across the Business Analyst role at Acme and would like..."
+        kind = lambda preview: ls.reply_kind(preview, letter)
+        self.assertEqual(kind("You sent an attachment"), "")        # письмо бота с резюме
+        self.assertEqual(kind("Jane: Sure, send me your CV"), "theirs")
+        self.assertEqual(kind("Jane sent an attachment"), "theirs")
+        self.assertEqual(kind("You: Thanks Jane"), "talk")          # писал сам
+        # письмо без вложения показано своим текстом — это не разговор
+        self.assertEqual(kind("You: Hi Jane, I came across the Business Analyst role at Acme"), "")
+        # «Hi» начинает любое письмо, но три буквы написаны руками
+        self.assertEqual(kind("You: Hi"), "talk")
+        self.assertEqual(kind("This message has been deleted."), "")  # чьё — не видно
+        self.assertEqual(kind(""), "")
+
+    def test_conversation_preview_is_strict(self):
+        known = ls.KnownConversations(ok=True, previews={
+            "vanithaa kumar pmp": "a", "arul ramalingam": "b", "bogdan klimenko": "c",
+            "bogdan tarabukin": "d", "abdallah ahmed": "e", "jane": "f"})
+        self.assertEqual(ls.conversation_preview("Bogdan Klimenko", known), "c")
+        self.assertEqual(ls.conversation_preview("Vanithaa Kumar", known), "a")     # титул
+        self.assertEqual(ls.conversation_preview("Arul R.", known), "b")            # инициал
+        self.assertEqual(ls.conversation_preview("Bogdan K.", known), "c")
+        # общего слова мало: чужой ответ приписался бы другому человеку
+        self.assertIsNone(ls.conversation_preview("Ahmed Al Eideh", known))
+        self.assertIsNone(ls.conversation_preview("Jane Roe", known))
+        self.assertIsNone(ls.conversation_preview("", known))
+        # два подходящих диалога — не гадаем
+        known.previews["bogdan kovalenko"] = "g"
+        self.assertIsNone(ls.conversation_preview("Bogdan K.", known))
+
+
 class Blocklist(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
@@ -552,6 +604,33 @@ class LogAndState(unittest.TestCase):
             w = csv.writer(f)
             w.writerow(self.OLD_HEADER)
             w.writerows(rows)
+
+    def test_reply_marks_do_not_touch_counters(self):
+        logger.init_log()
+        def person(slug, kind):
+            return {"company": "Acme", "title": "Business Analyst", "url": "https://x/jobs/view/1/",
+                    "recruiter_name": slug.title(), "contact_type": kind,
+                    "recruiter_url": f"https://www.linkedin.com/in/{slug}/"}
+        for slug, kind in (("rec", "recruiter"), ("peer", "referral"), ("peer2", "referral")):
+            logger.write_log(person(slug, kind), "letter", True, "ok", "message")
+        logger.write_log(person("waiting", "hr"), "letter", True, "ok", "connect")
+        before = (logger.get_today_count(), logger.get_messaged_urls(),
+                  logger.get_pending_connect_urls(), logger.get_connects_last_week(),
+                  len(logger.get_pending_connect_records()))
+        logger.write_log(person("peer", ""), "", True, "разговор", "talk")
+        logger.write_log(person("peer", ""), "Peer: sure", True, "ответ", "reply")
+        logger.write_log(person("peer2", ""), "", True, "разговор", "talk")
+        self.assertEqual(before, (logger.get_today_count(), logger.get_messaged_urls(),
+                                  logger.get_pending_connect_urls(),
+                                  logger.get_connects_last_week(),
+                                  len(logger.get_pending_connect_records())))
+        replies = logger.get_replies()
+        self.assertEqual({u.rstrip("/").rsplit("/", 1)[1]: r["kind"] for u, r in replies.items()},
+                         {"peer": "reply", "peer2": "talk"})      # последняя отметка
+        # тип контакта — из строки письма, у отметки он пустой
+        self.assertEqual(logger.reply_stats(),
+                         {"letters": 3, "replied": 2,
+                          "by_type": [("рекрутеры вакансий", 0, 1), ("коллеги", 2, 2)]})
 
     def test_migration_adds_column_and_keeps_rows(self):
         row = ["2026-09-01", "10:00:00", "Acme", "BA", "https://x/jobs/view/1/", "Dubai",

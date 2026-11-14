@@ -472,6 +472,11 @@ _FIND_CONVERSATION_BOX_JS = """
         // строками с датой ("Aug 30", "3:22 PM"). Ссылок на тред в разметке
         // нет ни одной, поэтому опознаём строки именно по дате.
         //
+        // У переписок прошлых лет дата с годом ("Jan 20, 2024"). До 15.11
+        // такие строки диалогами не считались: 71 человек из 563 не попадал
+        // в список «с кем уже есть переписка», и бот мог написать знакомому
+        // как незнакомому.
+        //
         // Раньше здесь стояло document.querySelector('li') — ПЕРВЫЙ li на
         // странице. На мессенджере это "Home" из глобальной навигации, а не
         // диалог, поэтому наверх шли от него и скроллили чужой контейнер.
@@ -485,7 +490,7 @@ _FIND_CONVERSATION_BOX_JS = """
             return (li.innerText || '').split('\\n').some(function(l){
                 l = l.trim();
                 return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
-                    || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
+                    || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+(,\\s*\\d{4})?$/.test(l)
                     || /ago$/.test(l);
             });
         }
@@ -520,7 +525,7 @@ _READ_ROWS_JS = """
             if (!lines.length) return;
             var hasTime = lines.some(function(l){
                 return /^\\d?\\d:\\d\\d\\s*(AM|PM)?$/i.test(l)
-                    || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+$/.test(l)
+                    || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d+(,\\s*\\d{4})?$/.test(l)
                     || /ago$/.test(l);
             });
             if (!hasTime) return;
@@ -532,11 +537,72 @@ _READ_ROWS_JS = """
             }
             if (!name) return;
             var img = li.querySelector('img[alt]');
-            out.push({name: name, alt: img ? img.getAttribute('alt') : ""});
+            out.push({name: name, alt: img ? img.getAttribute('alt') : "",
+                      lines: lines.slice(0, 12)});
         });
         return out;
     }
 """
+
+
+_ROW_TIME_RE = re.compile(
+    r"^(\d?\d:\d\d\s*(AM|PM)?"
+    r"|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d+(,\s*\d{4})?"
+    r"|.*\bago)$", re.I)
+
+
+def _row_preview(lines: list) -> str:
+    """Последнее сообщение диалога из строки списка переписок.
+
+    Строка списка (15.11, 563 из 563):
+        [Status is reachable]            — не у всех
+        Имя
+        Nov 13                           — дата, дважды
+        Nov 13
+        You sent an attachment           — последнее сообщение
+        [. Active conversation]          — у открытого диалога
+        . Press return to go to conversation details
+        Open the options list in your conversation with …
+    """
+    body = []
+    for line in lines:
+        line = (line or "").strip()
+        if line.startswith(". ") or line.startswith("Open the options list"):
+            break
+        if not line or line.startswith("Status is") or _ROW_TIME_RE.match(line):
+            continue
+        body.append(line)
+    return " ".join(body[1:])            # первая строка — имя
+
+
+def reply_kind(preview: str, letter: str = "") -> str:
+    """Что последнее сообщение диалога говорит об ответе на письмо бота.
+
+    "theirs" — последнее слово за собеседником: он ответил и ждёт ответа;
+    "talk"   — последнее сообщение твоё, но это не письмо бота: после письма
+               ты писал сам, то есть разговор уже шёл. Сам ответ при этом не
+               виден — список показывает только последнее сообщение;
+    ""       — тишина или неясно.
+
+    Письмо бота уходит вместе с резюме и в списке выглядит как «You sent an
+    attachment». Письма без вложения (август) показываются своим текстом —
+    поэтому «You: …» сверяем с началом письма из журнала.
+    """
+    p = " ".join((preview or "").split())
+    if not p or "this message has been deleted" in p.lower():
+        return ""                       # чьё удалённое сообщение — не видно
+    if p.startswith("You sent"):
+        return ""
+    if p.startswith("You:"):
+        mine = _squash(p[4:]).rstrip("….")
+        if not mine:
+            return ""
+        # Короткое («Hi», «Thanks») с началом письма не сверяем: с «Hi»
+        # начинается любое письмо, а написано это руками.
+        if letter and len(mine) >= 20 and _squash(letter).startswith(mine[:60]):
+            return ""
+        return "talk"
+    return "theirs"
 
 
 class KnownConversations:
@@ -548,9 +614,12 @@ class KnownConversations:
     была нужнее всего. Теперь при ok=False прогон останавливается.
     """
 
-    def __init__(self, names=None, ok=False):
+    def __init__(self, names=None, ok=False, previews=None):
         self.names = names or set()
         self.ok = ok
+        # имя → последнее сообщение диалога, как его показывает список:
+        # по нему видно, ответил ли человек (см. reply_kind)
+        self.previews = previews or {}
 
     def __len__(self):
         return len(self.names)
@@ -569,7 +638,7 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConvers
     старые переписки не видны. Поэтому крутим до конца, а не фиксированное
     число раз — иначе люди из нижней части списка получают второе письмо.
     """
-    names = set()
+    names, previews = set(), {}
     try:
         page.goto("https://www.linkedin.com/messaging/",
                   wait_until="domcontentloaded", timeout=30000)
@@ -597,10 +666,12 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConvers
         seen_before = -1
         for _ in range(max_scrolls):
             for row in box.evaluate(_READ_ROWS_JS) or []:
+                preview = _row_preview(row.get("lines") or [])
                 for value in (row.get("name"), row.get("alt")):
                     n = _norm_name(value)
                     if len(n) > 2 and "status is" not in n:
                         names.add(n)
+                        previews[n] = preview
 
             # Прирост считаем МЕЖДУ кругами. Сравнивать длину до и после
             # скролла в одном круге бессмысленно: между этими двумя точками
@@ -640,7 +711,7 @@ def fetch_conversation_names(page: Page, max_scrolls: int = 150) -> KnownConvers
         print("   ⚠️ Список диалогов пуст — не доверяю результату")
         return KnownConversations(ok=False)
 
-    return KnownConversations(names=names, ok=True)
+    return KnownConversations(names=names, ok=True, previews=previews)
 
 
 SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
@@ -762,6 +833,41 @@ def already_in_conversations(name: str, known: KnownConversations) -> bool:
         return True
     # имя из поиска может быть длиннее/короче (титулы, сертификаты)
     return any(n in k or k in n for k in known.names if len(k) > 4)
+
+
+def conversation_preview(name: str, known: KnownConversations):
+    """Последнее сообщение в переписке с человеком; None — переписки не нашли.
+
+    Сверка строже, чем в already_in_conversations. Там лишнее совпадение
+    всего лишь пропускает письмо, а здесь чужой ответ приписался бы другому:
+    только имя целиком или его начало из двух и более слов («Vanithaa Kumar»
+    и «Vanithaa Kumar PMP»), и только если такое совпадение одно. Поиск
+    людей прячет фамилию до инициала («Arul R.»), а переписка показывает её
+    целиком («Arul Ramalingam») — инициал сверяем с началом слова.
+    """
+    n = _norm_name(name)
+    if not n:
+        return None
+    if n in known.previews:
+        return known.previews[n]
+    words = n.split()
+    if len(words) < 2:
+        return None
+
+    def same(k: str) -> bool:
+        other = k.split()
+        if len(other) < 2:
+            return False
+        if k.startswith(n + " ") or n.startswith(k + " "):
+            return True
+        return (len(words[-1]) == 1 and len(other) >= len(words)
+                and other[:len(words) - 1] == words[:-1]
+                and other[len(words) - 1].startswith(words[-1]))
+
+    # Один диалог лежит под двумя ключами (имя и подпись к фото), поэтому
+    # считаем не ключи, а разные последние сообщения: разошлись — не гадаем.
+    found = {known.previews[k] for k in known.previews if same(k)}
+    return found.pop() if len(found) == 1 else None
 
 
 def _profile_name(page: Page) -> str:

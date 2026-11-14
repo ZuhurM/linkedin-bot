@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time, random
+from collections import Counter
 from itertools import zip_longest
 from datetime import date, datetime
 from pathlib import Path
@@ -34,15 +35,16 @@ from linkedin_search import (get_browser_context, login, load_cookies, save_cook
                              SessionLost, check_session)
 from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance, assess_fit,
-                         FIT_RULES_REV, ModelUnavailable, check_model)
+                         FIT_RULES_REV, ModelUnavailable, check_model, clean_full_name)
 from linkedin_sender import (send_connection_request, fetch_conversation_names,
                              already_in_conversations, get_connection_degree,
                              send_via_message, dismiss_popups, human_delay,
-                             is_blocked, fetch_pending_invitations, get_btn_type)
+                             is_blocked, fetch_pending_invitations, get_btn_type,
+                             conversation_preview, reply_kind)
 from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary, get_final_failure_urls,
-                    get_unconfirmed_connect_records,
+                    get_unconfirmed_connect_records, get_delivered_letters, get_replies,
                     load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit)
 
 
@@ -339,6 +341,89 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
     return delivered, tried
 
 
+# Сколько дней напоминать об ответе, на который ты ещё не написал. Дольше —
+# шум: на отказ («не могу рекомендовать») отвечать незачем, а он висел бы
+# в сводке каждого прогона.
+REPLY_REMINDER_DAYS = 7
+
+_CONTACT_WORD = {"recruiter": "рекрутер", "hr": "HR", "referral": "коллега"}
+
+
+def record_replies(known_convos) -> None:
+    """Отмечает в журнале, кто ответил на письмо, и печатает, кто ждёт ответа.
+
+    До 15.11 бот не знал, отвечают ли на его письма: из 113 писем разговор
+    завязался примерно в 29, и узнать это можно было только руками. А
+    список переписок бот читает каждый прогон — последнее сообщение каждого
+    диалога там же, отдельных страниц открывать не нужно.
+
+    Две отметки (см. reply_kind): «ответил» — последнее слово за
+    собеседником; «был разговор» — после письма бота ты писал сам. Ставятся
+    один раз на человека; «был разговор» сменяется на «ответил», если
+    позже увиден сам ответ.
+    """
+    letters = get_delivered_letters()
+    if not letters:
+        return
+    marked = get_replies()
+
+    def person(rec):
+        return clean_full_name(rec["name"]) or rec["name"]
+
+    # Два адресата с одним именем: чей диалог в списке — не понять.
+    same_name = Counter(person(r).lower() for r in letters.values())
+    today = date.today()
+    replied, talked, waiting = [], [], []
+    for url, rec in letters.items():
+        name = person(rec)
+        if same_name[name.lower()] > 1:
+            continue
+        preview = conversation_preview(name, known_convos)
+        if preview is None:
+            continue
+        kind = reply_kind(preview, rec["message"])
+        seen = marked.get(url)
+        if seen and (seen["kind"] == "reply" or kind != "theirs"):
+            # Уже отмечен. Если последнее слово всё ещё за ним — напомнить.
+            try:
+                age = (today - date.fromisoformat(seen["date"])).days
+            except ValueError:
+                age = REPLY_REMINDER_DAYS + 1
+            if kind == "theirs" and age <= REPLY_REMINDER_DAYS:
+                waiting.append(rec)
+            continue
+        if not kind:
+            continue
+        theirs = kind == "theirs"
+        write_log({"company": rec["company"] or "—", "title": rec["job_title"] or "—",
+                   "url": rec["job_url"] or "—", "location": "—",
+                   "recruiter_name": rec["name"], "recruiter_url": url,
+                   "contact_type": rec["contact_type"], "direction": rec["direction"]},
+                  preview[:300] if theirs else "", True,
+                  "Последнее сообщение в переписке — от собеседника" if theirs else
+                  "После письма бота в переписке есть твоё сообщение — разговор шёл; "
+                  "сам ответ в списке переписок не виден",
+                  "reply" if theirs else "talk")
+        (replied if theirs else talked).append((rec, preview))
+
+    def label(rec):
+        kind = _CONTACT_WORD.get(rec["contact_type"])
+        return (f"{person(rec)} — {rec['company'][:30]}, {rec['job_title'][:40]}"
+                + (f" [{kind}]" if kind else ""))
+
+    if replied:
+        print(f"\n💬 Новые ответы на письма: {len(replied)}")
+        for rec, preview in replied:
+            print(f"   • {label(rec)}")
+            print(f"     «{preview[:160]}»")
+    if talked:
+        print(f"\n💬 С этими людьми ты уже переписываешься сам ({len(talked)}), отметил как "
+              f"разговор: " + ", ".join(person(rec) for rec, _ in talked))
+    if waiting:
+        print(f"\n⏰ Ответили раньше, ты им пока не написал: "
+              + ", ".join(f"{person(rec)} ({rec['company'][:24]})" for rec in waiting))
+
+
 CONVOS_STATE_FILE = "convos_state.json"
 
 
@@ -605,6 +690,13 @@ def main():
             _close(browser, context)
             return
 
+        # Кто ответил на письма — по тому же списку, без единой страницы.
+        # Учёт не должен ронять прогон: это статистика, а не защита.
+        try:
+            record_replies(known_convos)
+        except Exception as e:
+            print(f"   ⚠️ Ответы на письма не посчитаны: {str(e)[:90]}")
+
         # Сначала дожимаем тех, кто уже принял запрос: у них шанс на ответ
         # выше, чем у нового холодного контакта.
         used, follow_up_tries = follow_up_accepted(page, messages_left, sent_urls, known_convos)
@@ -779,7 +871,16 @@ def main():
                 print(f"   ℹ️  С натяжкой: {fit['reason']}")
 
             people = [dict(r, contact_type="recruiter") for r in hiring_team_from_page(page)]
-            if not people:
+            if people:
+                # Рекрутеру вакансии пишут все. По журналу на 15.11 разговор
+                # не завязался ни с одним из 16 таких адресатов, а с коллегами
+                # — с 13 из 31. Раньше при наличии рекрутеров коллегу не
+                # искали вовсе; теперь он идёт вдобавок к ним.
+                print("   👥 Рекрутеры на странице есть — ищу ещё коллегу для реферала...")
+                on_page = {p["url"] for p in people}
+                people += [p for p in find_company_contacts(page, job, hr=False)
+                           if p["url"] not in on_page]
+            else:
                 print("   ⏭️  Рекрутеров на странице нет — ищу HR в компании...")
                 people = find_company_contacts(page, job)
                 if not people:

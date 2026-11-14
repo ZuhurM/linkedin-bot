@@ -791,11 +791,14 @@ def _works_at(person: dict, company: str) -> bool:
     return False
 
 
-def find_company_contacts(page, job: dict) -> list:
+def find_company_contacts(page, job: dict, hr: bool = True) -> list:
     """
     Ищет через поиск людей:
     1. HR / Recruiter / Talent Acquisition в компании (1 человек)
     2. Коллегу того же профиля для реферала (1 человек)
+
+    hr=False — только коллегу: рекрутеры вакансии уже есть на её странице,
+    и второй кадровик не нужен.
 
     Компания проверяется по карточке (см. _works_at): раньше «HR компании»
     мог оказаться рекрутером откуда угодно, и просьба о реферале уходила
@@ -846,7 +849,7 @@ def find_company_contacts(page, job: dict) -> list:
         return True
 
     # --- Шаг 1: HR в компании ---
-    for keyword in ["Recruiter", "Talent Acquisition", "HR Manager"]:
+    for keyword in (["Recruiter", "Talent Acquisition", "HR Manager"] if hr else []):
         if len(contacts) >= 1:
             break
         try:
