@@ -461,7 +461,10 @@ No explanation, just the array."""
     try:
         message = client.messages.create(
             model=RANKING_MODEL,
-            max_tokens=200,
+            # Ответ — массив номеров, и он растёт вместе со списком. Когда
+            # он не умещается, ответ обрывается без закрывающей скобки и
+            # ранжирование пропадает — поэтому запас считаем от длины.
+            max_tokens=max(200, 60 + 4 * len(jobs)),
             messages=[{"role": "user", "content": prompt}]
         )
         import json
@@ -477,13 +480,15 @@ No explanation, just the array."""
             indices = json.loads(match.group())
             sorted_jobs, added = [], set()
             for idx in indices:
-                if 1 <= idx <= len(jobs):
+                # повтор номера в ответе не должен дать вакансию дважды
+                if 1 <= idx <= len(jobs) and idx - 1 not in added:
                     sorted_jobs.append(jobs[idx - 1])
                     added.add(idx - 1)
             for i, j in enumerate(jobs):
                 if i not in added:
                     sorted_jobs.append(j)
             return sorted_jobs
+        print("   ⚠️ Ранжирование не разобрано — вакансии идут в порядке выдачи")
     except Exception as e:
         _raise_if_fatal(e)
         print(f"   ⚠️ Ошибка ранжирования: {e}")

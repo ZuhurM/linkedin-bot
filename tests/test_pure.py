@@ -867,6 +867,40 @@ class ModelErrors(unittest.TestCase):
         self.assertIsNone(self.call(mg.check_model, busy))     # прогон не отменяется
 
 
+class Ranking(unittest.TestCase):
+    """Порядок обхода вакансий — по ответу модели, массиву номеров."""
+
+    def rank(self, jobs, answer):
+        import message_gen as mg
+        reply = mock.Mock(content=[mock.Mock(text=answer)])
+        out = __import__("io").StringIO()
+        with mock.patch.object(mg.client.messages, "create", return_value=reply) as create, \
+             mock.patch("sys.stdout", new=out):
+            ranked = mg.score_job_relevance(jobs, "pitch", "Business Analyst")
+        return [j["title"] for j in ranked], create.call_args.kwargs, out.getvalue()
+
+    def test_order_follows_the_answer_and_nothing_is_lost_or_doubled(self):
+        jobs = [{"title": t} for t in "abcd"]
+        # 3 повторён, 9 — мимо списка, «a» и «c» модель не назвала вовсе
+        titles, _, _ = self.rank(jobs, "Sure: [4, 2, 4, 9, 2]")
+        self.assertEqual(titles, ["d", "b", "a", "c"])
+
+    def test_long_list_gets_room_for_the_whole_answer(self):
+        # с новыми запросами по BA в первый прогон приходит много вакансий
+        # разом; в 200 токенов массив из 150 номеров не помещается
+        jobs = [{"title": f"job {i}"} for i in range(150)]
+        _, kwargs, _ = self.rank(jobs, "[1]")
+        self.assertGreaterEqual(kwargs["max_tokens"], 600)
+        _, kwargs, _ = self.rank(jobs[:5], "[1]")
+        self.assertEqual(kwargs["max_tokens"], 200)
+
+    def test_cut_off_answer_keeps_the_original_order_and_says_so(self):
+        jobs = [{"title": t} for t in "abc"]
+        titles, _, out = self.rank(jobs, "[3, 1, 2")          # без закрывающей скобки
+        self.assertEqual(titles, ["a", "b", "c"])
+        self.assertIn("Ранжирование не разобрано", out)
+
+
 class FitCheck(unittest.TestCase):
     def test_parse(self):
         from message_gen import _parse_fit
