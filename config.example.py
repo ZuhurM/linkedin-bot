@@ -165,7 +165,21 @@ DIRECTIONS = {
         "role": "Business Analyst",
         "cv": "cv_business_analyst.pdf",
         "pitch": MY_PITCH_BA,
-        "queries": ["Business Analyst"],
+        # Один запрос «Business Analyst» видит не всё: аналитиков стратегии,
+        # коммерции и продукта LinkedIn по нему почти не показывает, хотя по
+        # названию они наши (см. "target"). 15.11 замерили одиннадцать
+        # запросов по обоим городам — сколько подходящих по названию
+        # вакансий каждый даёт сверх базового и сверх уже известных боту:
+        # Senior Business Analyst +8, Strategy +9, Commercial +10, Product +15,
+        # вчетвером 33 (базовый запрос в тот же день дал 10 новых).
+        # У «Strategy» ещё и лучшая доля прошедших проверку опыта (8 из 18).
+        # Не взяты: IT / Process / Systems — то же, что уже нашлось (сверх
+        # выбранных 0–1), Operations +3. «Data Analyst» (+14 сверх выбранных)
+        # и «Business Intelligence Analyst» (+9) дают много, но это чисто
+        # аналитические роли: из пяти таких вакансий в памяти проверку опыта
+        # не прошла ни одна. Добавлять — если захочется пробовать и их.
+        "queries": ["Business Analyst", "Senior Business Analyst",
+                    "Strategy Analyst", "Commercial Analyst", "Product Analyst"],
         "target": [
             "business analyst", "business analysis", "ba /", "/ ba",
             "data analyst", "systems analyst", "system analyst",

@@ -288,6 +288,11 @@ def _collect_cards(page, location, want: int) -> list:
     return merged
 
 
+# Меньше стольких карточек на странице — выдача кончилась, следующую не
+# открываем. Полная страница — 23–26 карточек.
+_SHORT_PAGE = 20
+
+
 def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
     """Собирает вакансии из нового AI-powered job search.
 
@@ -374,8 +379,13 @@ def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
 
             print(f"   стр. {start // page_size + 1}: +{new_on_page} (всего {len(results)})")
 
-            # Страница отдала меньше полного размера — результаты кончились
-            if len(cards) < page_size or new_on_page == 0:
+            # Конец выдачи — страница без новых карточек или заметно короче
+            # обычной. Ждать ровно 25 нельзя: LinkedIn отдаёт то 25, то 24,
+            # то 23 карточки, и по правилу «меньше 25 — конец» поиск каждый
+            # третий раз останавливался на первой странице. «Business Analyst»
+            # по Абу-Даби так обрывался на 24 вакансиях во всех прогонах
+            # ноября, а вторая страница у него была.
+            if new_on_page == 0 or len(cards) < _SHORT_PAGE:
                 break
 
         print(f"   Найдено: {len(results)} вакансий")
@@ -681,10 +691,20 @@ _COMPANY_STOPWORDS = {
 # Слова, которыми название компании в карточке может продолжаться, не
 # становясь другой компанией: «Etihad» → «Etihad Airways», «Mashreq» →
 # «Mashreq Bank». «Analog Devices» и «Emirates NBD» — уже другие компании.
-_COMPANY_TAILS = _COMPANY_STOPWORDS | {
+# Союз и артикли хвостом не считаются: с ними «Visa and Permits Coordinator»
+# сходил за сотрудника Visa (письмо 24.09).
+_COMPANY_TAILS = (_COMPANY_STOPWORDS - {"the", "a", "an", "and"}) | {
     "airways", "airline", "airlines", "bank", "technologies", "technology", "tech",
     "solutions", "services", "consulting", "digital", "careers", "recruitment",
 }
+
+# Бывшее место работы в заголовке: «Ex-Agoda», «x-Kempinski», «Former Visa»,
+# «ex-Kept(KPMG)». Всё, что стоит после такой пометки до следующего «|», —
+# прошлое: «Ex-Agoda, Walmart».
+_EX_MARK = re.compile(r"(?<![\w])(?:ex|former|formerly|previously)(?![\w])|(?<![\w])x-")
+
+# Части заголовка: «Title | Company | Skills», «Agoda · Booking Holdings»
+_HEADLINE_CUT = "|•·‖"
 
 # До разделителя — название, после — пояснение:
 # «Halian | Managed Services, …», «First Abu Dhabi Bank (FAB)».
@@ -748,6 +768,13 @@ def _mentions_company(line: str, company: str) -> bool:
     Если фраза — всё название («Analog», «Emirates»), следом не должно
     идти слово, делающее из неё другую компанию: «Analog Devices»,
     «Emirates NBD». «Etihad Airways», «LanceSoft Inc» — та же компания.
+
+    Упоминание — ещё не место работы. 15.11 сверили адресатов старых
+    писем с их профилями: из 97 тридцать в компании вакансии не работали.
+    Отсюда два правила. Бывшее место («Ex-Agoda», «x-Kempinski») не
+    считается. Название из одного слова считается, только когда перед ним
+    «at» / «@» или оно стоит в заголовке отдельно: «Agoda | ex-Uber» — да,
+    «Media buyer TikTok» и «Google Ads, Meta, TikTok» — нет.
     """
     key = _company_key(company)
     if not key:
@@ -755,12 +782,34 @@ def _mentions_company(line: str, company: str) -> bool:
     whole = key == " ".join(_company_words(company))
     pattern = r"(?<![\w&])" + r"\s+".join(map(re.escape, key.split())) + r"(?![\w&])"
     for m in re.finditer(pattern, line):
+        # часть заголовка, в которой стоит название
+        start = max(line.rfind(c, 0, m.start()) for c in _HEADLINE_CUT) + 1
+        ends = [i for i in (line.find(c, m.end()) for c in _HEADLINE_CUT) if i >= 0]
+        part = line[start:min(ends) if ends else len(line)]
+        before = line[start:m.start()].rstrip()
+        if _EX_MARK.search(before):
+            continue                      # бывшее место работы
         if not whole:
             return True
         nxt = re.match(r"\s+([\w&][\w&.-]*)", line[m.end():])
-        if not nxt or nxt.group(1) in _COMPANY_TAILS:
+        if nxt and nxt.group(1) not in _COMPANY_TAILS:
+            continue                      # «Analog Devices» — другая компания
+        if " " in key or _introduces_employer(before):
             return True
+        # Название из одного слова («Visa», «TikTok») встречается и как
+        # навык: «Media buyer TikTok», «Google Ads, Meta, TikTok, LinkedIn
+        # Ads». Без «at»/«@» перед ним считаем только отдельно стоящее.
+        if before and re.search(r"\w$", before):
+            continue
+        if part.count(",") >= 2:
+            continue                      # перечень, а не «Title, Company»
+        return True
     return False
+
+
+def _introduces_employer(before: str) -> bool:
+    """Кончается ли текст перед названием на «at» / «@» (и арабское «في»)."""
+    return before.endswith("@") or bool(re.search(r"(?<![\w])(?:at|في)$", before))
 
 
 def _works_at(person: dict, company: str) -> bool:
@@ -900,10 +949,15 @@ def collect_all_jobs(page, max_per_query: int = 15) -> list:
     for query in SEARCH_QUERIES:
         for location in SEARCH_LOCATIONS:
             jobs = search_jobs(page, query, location, max_results=max_per_query)
+            before = len(all_jobs)
             for j in jobs:
                 if j["url"] not in seen:
                     seen.add(j["url"])
                     all_jobs.append(j)
+            # Польза запроса видна только так: сколько он принёс того, чего
+            # не дали предыдущие. По этим строкам решают, какой запрос лишний.
+            if jobs:
+                print(f"   из них не встречались в запросах выше: {len(all_jobs) - before}")
             human_delay(2, 4)
     print(f"\n📦 Всего уникальных вакансий: {len(all_jobs)}")
     return all_jobs

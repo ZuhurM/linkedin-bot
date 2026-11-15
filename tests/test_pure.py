@@ -410,6 +410,60 @@ class CompanyCheck(unittest.TestCase):
         for company, person in other:
             self.assertFalse(lsr._works_at(person, company), (company, person["name"]))
 
+    # 15.11: проверка адресатов старых писем по их профилям. Заголовки —
+    # настоящие; этим людям ушло письмо о вакансии в компании, где они не
+    # работают, и сверка от 13.11 пропустила бы их снова.
+    def test_headline_mentions_that_are_not_an_employer(self):
+        strangers = [
+            # название компании как навык или предмет работы
+            ("Visa", "HR Manager | HR Generalist | Global Mobility Coordinator | "
+                     "Visa and Permits Coordinator | PRO Coordinator"),
+            ("Visa", "SAP Solution Architect | Business Analyst | UAE Golden Visa Holder"),
+            ("TikTok", "IT Recruiter (Middle+) | Tech & iGaming | Full-cycle recruitment | "
+                       "Hiring: Media buyer TikTok, FB iGaming | Remote"),
+            ("TikTok", "PPC & Performance Marketing Specialist | Google Ads, Meta, TikTok, "
+                       "LinkedIn Ads | Web Analytics"),
+            # бывшее место работы
+            ("KPMG Middle East", "Recruiter at Peers Recruitment, ex-Kept(KPMG)"),
+            ("Agoda", "Product Manager 🛠 | E-commerce Analyst for SME brand 📈 | Ex-Agoda ✈️"),
+            ("Agoda", "Senior Program Manager | TPM | 11+ Yrs Scaling Programs | Ex-Agoda, Walmart"),
+            ("Agoda", "Formerly at Agoda"),
+            ("Kempinski Hotels", "Manager – Talent Acquisition | Group HR, x-Telenor, x-Kempinski"),
+            # другая компания с тем же словом
+            ("Etihad", "Digital Analyst at Etihad Water & Electricity | iOS • Android"),
+            ("Amazon", "Senior Technical Recruiter at Amazon Web Services"),
+            ("Al Rostamani Trading Company", "Senior Data Analyst | Internal Audit @ AW Rostamani Group"),
+            ("Nexus Solutions", "HR & Talent Acquisition Manager at Lloyds Group and Nexus Core Systems"),
+            ("United Diesel", "Business Analyst - Cash Management at United Arab Bank"),
+        ]
+        for company, headline in strangers:
+            self.assertFalse(lsr._works_at(self.card("Some One", headline), company),
+                             (company, headline))
+
+    def test_headline_mentions_of_the_employer_still_count(self):
+        # из той же проверки: эти работают в компании вакансии
+        staff = [
+            ("Agoda", "Senior Vice President, Supply | Agoda · Booking Holdings | Asia Travel"),
+            ("Agoda", "Agoda | ex-Uber"),
+            ("Agoda", "Sr. Manager, IT Service Delivery at Agoda"),
+            ("Adecco", "Account Manager في Adecco"),
+            ("KPMG Middle East", "PMO Manager - Managed Services | KPMG | Ex-EY"),
+            ("Amazon", "Data & BI Analyst | Amazon UAE | Supply Chain | Redshift | SQL"),
+            ("Amazon", "Senior Business Analyst @ Amazon | HSBC| E&Y | Data & BI"),
+            ("Halian | Managed Services, Recruitment Agency", "Talent Acquisition @Halian"),
+            ("Vertiv", "Programme Manager (NPDI) @Vertiv | New Product Development"),
+            ("talabat", "Business Performance Analyst | Instashop (Talabat) - Delivery Hero | Ex - Diageo"),
+            ("dubizzle", "Leading Analytics @ Bayut & dubizzle | Data & AI Leader"),
+            ("First.tech Group", "Regional Manager, People Partnering (Tech) at First.tech Group"),
+        ]
+        for company, headline in staff:
+            self.assertTrue(lsr._works_at(self.card("Some One", headline), company),
+                            (company, headline))
+        # «Current:» из карточки поиска подтверждает и при постороннем заголовке
+        self.assertTrue(lsr._works_at(self.card(
+            "Some One", "Google Ads, Meta, TikTok, LinkedIn Ads",
+            "Current: Performance Marketing Manager at TikTok"), "TikTok"))
+
 
 class Names(unittest.TestCase):
     def test_clean_full_name(self):
@@ -865,6 +919,46 @@ class ModelErrors(unittest.TestCase):
                          "unknown")
         self.assertIn("Hi Jane", self.call(lambda: mg.generate_message("BA", "Acme", "Jane Roe"), busy))
         self.assertIsNone(self.call(mg.check_model, busy))     # прогон не отменяется
+
+
+class JobSearchPaging(unittest.TestCase):
+    """Когда поиск вакансий идёт на следующую страницу, а когда — нет."""
+
+    def search(self, pages, want=40):
+        """pages — сколько карточек отдаёт каждая страница (или готовые списки)."""
+        ids = iter(range(10 ** 6))
+        feed = [p if isinstance(p, list) else
+                [{"id": str(next(ids)), "title": "Business Analyst", "company": "Acme",
+                  "location": "Dubai"} for _ in range(p)] for p in pages]
+        page = mock.Mock()
+        with mock.patch.object(lsr, "_collect_cards",
+                               side_effect=lambda *_: feed.pop(0) if feed else []), \
+             mock.patch.object(lsr, "check_session"), \
+             mock.patch.object(lsr, "human_delay"), \
+             mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            jobs = lsr.search_jobs(page, "Business Analyst", "Dubai", max_results=want)
+        return jobs, page.goto.call_count
+
+    def test_page_of_24_is_not_the_end(self):
+        # ноябрь: «Business Analyst» по Абу-Даби обрывался на 24 каждый прогон
+        for first in (25, 24, 23, 26):
+            jobs, loads = self.search([first, 25])
+            self.assertEqual(len(jobs), 40, first)
+            self.assertEqual(loads, 2, first)
+
+    def test_short_page_ends_the_search_without_another_load(self):
+        jobs, loads = self.search([7, 25])
+        self.assertEqual((len(jobs), loads), (7, 1))
+
+    def test_page_with_nothing_new_ends_the_search(self):
+        first = [{"id": str(i), "title": "BA", "company": "Acme", "location": "Dubai"}
+                 for i in range(24)]
+        jobs, loads = self.search([first, list(first), 25])     # вторая — те же карточки
+        self.assertEqual((len(jobs), loads), (24, 2))
+
+    def test_empty_next_page_ends_the_search(self):
+        jobs, loads = self.search([24, 0, 25])
+        self.assertEqual((len(jobs), loads), (24, 2))
 
 
 class Ranking(unittest.TestCase):
