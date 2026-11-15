@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import time, random
 from collections import Counter
@@ -478,6 +479,34 @@ def acquire_lock():
     return True
 
 
+def keep_awake():
+    """Не даёт Mac уснуть, пока идёт прогон.
+
+    Прогон длится полчаса и больше, и почти всё это время бот ждёт: паузы
+    между людьми, загрузка страниц. Для системы это простой, и Mac засыпает
+    посреди работы — браузер замирает, прогон обрывается на полуслове.
+
+    caffeinate -i запрещает сон по простою, а -w <pid> привязывает его к
+    самому боту: он выходит вместе с процессом при любом завершении,
+    включая kill -9, так что запрет не остаётся висеть после прогона.
+    Экран гаснуть может, закрытая крышка усыпит Mac по-прежнему.
+
+    Не на Mac или без caffeinate — ничего не делаем: это удобство, а не
+    защита, и ронять из-за него прогон незачем.
+    """
+    if sys.platform != "darwin":
+        return None
+    try:
+        return subprocess.Popen(
+            ["caffeinate", "-i", "-w", str(os.getpid())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+    except OSError as e:
+        print(f"   ⚠️ caffeinate не запустился ({str(e)[:60]}) — "
+              "Mac может уснуть посреди прогона")
+        return None
+
+
 class _Tee:
     """Дублирует поток вывода в файл runs/<дата_время>.log.
 
@@ -650,6 +679,11 @@ def main():
     print(f"📋 Написано сообщений: {len(messaged_urls)} | ждут принятия приглашения: "
           f"{len(get_pending_connect_records())} | не трогаем (окончательный отказ): "
           f"{len(final_failed)}\n")
+
+    # Дальше — долгая работа с паузами; до этого места прогон либо уже
+    # вышел (не то время, лимит выбран), либо занял секунду.
+    if keep_awake():
+        print("☕ Mac не уснёт, пока идёт прогон")
 
     # До браузера: без модели ни проверить вакансию, ни написать письмо, и
     # открывать LinkedIn незачем. Недоступна — ModelUnavailable, прогон

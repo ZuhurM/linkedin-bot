@@ -94,9 +94,12 @@ class MainFlow(unittest.TestCase):
         # поиск людей в компании: company_people(hr) → список; по умолчанию никого
         self.company_search = mock.Mock(
             side_effect=lambda page, job, hr=True: list((company_people or (lambda hr: []))(hr)))
+        # запрет сна: настоящий caffeinate висел бы до конца всех тестов
+        self.keep_awake = mock.Mock(return_value=None)
         patches = {
             "WORK_HOURS_START": 0, "WORK_HOURS_END": 24,
             "MIN_DELAY_SECONDS": 0, "MAX_DELAY_SECONDS": 0,
+            "keep_awake": self.keep_awake,
             "check_model": check_model,       # настоящий API тестам не нужен
             "sync_playwright": lambda: _Playwright(),
             "get_browser_context": self.browser,
@@ -144,6 +147,41 @@ class InviteLimit(MainFlow):
                                      results=[CONNECT, CONNECT, CONNECT])
         self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
         self.assertIn("исчерпан посреди прогона", out)
+
+
+class KeepAwake(MainFlow):
+    """03.10 Mac уснул посреди сбора переписок; раньше спасал только запуск
+    под caffeinate вручную."""
+
+    def test_run_asks_the_mac_to_stay_awake(self):
+        self.run_main(jobs=[_job(1)], people=[_person(1)], results=[CONNECT])
+        self.keep_awake.assert_called_once()
+
+    def test_run_that_exits_at_once_does_not(self):
+        with mock.patch.object(main, "get_today_count", lambda: 10 ** 6):
+            out, _, _ = self.run_main()
+        self.assertIn("Дневной лимит сообщений достигнут", out)
+        self.keep_awake.assert_not_called()
+
+    def test_caffeinate_is_tied_to_the_bot_process(self):
+        # -w <pid>: caffeinate выходит вместе с ботом, запрет сна не зависает
+        with mock.patch.object(main.sys, "platform", "darwin"), \
+                mock.patch.object(main.subprocess, "Popen") as popen:
+            self.assertIs(main.keep_awake(), popen.return_value)
+        args = popen.call_args[0][0]
+        self.assertEqual(args, ["caffeinate", "-i", "-w", str(os.getpid())])
+
+    def test_not_a_mac_or_no_caffeinate_does_not_break_the_run(self):
+        with mock.patch.object(main.sys, "platform", "linux"), \
+                mock.patch.object(main.subprocess, "Popen") as popen:
+            self.assertIsNone(main.keep_awake())
+        popen.assert_not_called()
+        out = io.StringIO()
+        with mock.patch.object(main.sys, "platform", "darwin"), \
+                mock.patch.object(main.subprocess, "Popen", side_effect=FileNotFoundError("caffeinate")), \
+                contextlib.redirect_stdout(out):
+            self.assertIsNone(main.keep_awake())
+        self.assertIn("Mac может уснуть", out.getvalue())
 
 
 class ModelAccess(MainFlow):
