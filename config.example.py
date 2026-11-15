@@ -174,12 +174,15 @@ DIRECTIONS = {
         # вчетвером 33 (базовый запрос в тот же день дал 10 новых).
         # У «Strategy» ещё и лучшая доля прошедших проверку опыта (8 из 18).
         # Не взяты: IT / Process / Systems — то же, что уже нашлось (сверх
-        # выбранных 0–1), Operations +3. «Data Analyst» (+14 сверх выбранных)
-        # и «Business Intelligence Analyst» (+9) дают много, но это чисто
-        # аналитические роли: из пяти таких вакансий в памяти проверку опыта
-        # не прошла ни одна. Добавлять — если захочется пробовать и их.
+        # выбранных 0–1), Operations +3.
+        # «Data Analyst» (+14 сверх первых пяти) и «Business Intelligence
+        # Analyst» (+9) добавлены на пробу: это чисто аналитические роли, и
+        # из пяти таких вакансий в памяти проверку опыта не прошла ни одна.
+        # Если через несколько прогонов они так и не дадут подходящих —
+        # убрать: каждый запрос стоит четырёх страниц поиска за прогон.
         "queries": ["Business Analyst", "Senior Business Analyst",
-                    "Strategy Analyst", "Commercial Analyst", "Product Analyst"],
+                    "Strategy Analyst", "Commercial Analyst", "Product Analyst",
+                    "Data Analyst", "Business Intelligence Analyst"],
         "target": [
             "business analyst", "business analysis", "ba /", "/ ba",
             "data analyst", "systems analyst", "system analyst",
