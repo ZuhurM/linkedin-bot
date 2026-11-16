@@ -432,6 +432,62 @@ class FollowUpBySentList(_TempLog):
                   for c in log.call_args_list if c.args[4] == "closed"}
         self.assertEqual(closed, {s for s, (_, _, close) in cases.items() if close})
 
+    def test_no_more_than_a_handful_of_profiles_per_run(self):
+        # 16.11: после отзыва сорока приглашений бот открыл 42 профиля подряд
+        from datetime import timedelta
+        today = main.date.today()
+        recs = []
+        for i in range(40):
+            r = self.rec(f"person-{i:02d}")
+            r["invited"] = (today - timedelta(days=40 - i)).isoformat()   # последние — свежие
+            recs.append(r)
+        recs[3]["invited"] = ""                                           # дата неизвестна
+        visited, pauses, log = [], [], mock.Mock()
+        page = mock.Mock()
+        page.goto.side_effect = lambda url, **_: visited.append(url)
+        out = io.StringIO()
+        with mock.patch.object(main, "get_pending_connect_records", lambda: recs), \
+             mock.patch.object(main, "fetch_pending_invitations",
+                               lambda *_: PendingInvites(set(), 0, ok=True)), \
+             mock.patch.object(main, "check_session", lambda *_: None), \
+             mock.patch.object(main, "dismiss_popups", lambda *_: None), \
+             mock.patch.object(main, "human_delay", lambda *a: pauses.append(a)), \
+             mock.patch.object(main, "is_blocked", lambda *_: False), \
+             mock.patch.object(main, "get_connection_degree", lambda *_: "2nd"), \
+             mock.patch.object(main, "get_btn_type", lambda *_: "connect"), \
+             mock.patch.object(main, "write_log", log), \
+             contextlib.redirect_stdout(out):
+            main.follow_up_accepted(page, 10, set(),
+                                    KnownConversations(names={"nobody at all"}, ok=True))
+        limit = main.FOLLOW_UP_CHECKS_PER_RUN
+        self.assertEqual(len(visited), limit)
+        # свежие приглашения — первыми, запись без даты — в хвосте
+        slugs = [u.rstrip("/").rsplit("/", 1)[1] for u in visited]
+        self.assertEqual(slugs, [f"person-{i:02d}" for i in range(39, 39 - limit, -1)])
+        self.assertIn(f"остальных {40 - limit} проверю в следующие прогоны", out.getvalue())
+        # между профилями пауза длиннее, чем после загрузки страницы
+        self.assertEqual(pauses.count((4, 8)), limit - 1)
+
+    def test_short_queue_is_checked_whole_in_its_own_order(self):
+        recs = [self.rec(f"person-{i}") for i in range(main.FOLLOW_UP_CHECKS_PER_RUN)]
+        visited = []
+        page = mock.Mock()
+        page.goto.side_effect = lambda url, **_: visited.append(url)
+        with mock.patch.object(main, "get_pending_connect_records", lambda: recs), \
+             mock.patch.object(main, "fetch_pending_invitations",
+                               lambda *_: PendingInvites(set(), 0, ok=True)), \
+             mock.patch.object(main, "check_session", lambda *_: None), \
+             mock.patch.object(main, "dismiss_popups", lambda *_: None), \
+             mock.patch.object(main, "human_delay", lambda *_: None), \
+             mock.patch.object(main, "is_blocked", lambda *_: False), \
+             mock.patch.object(main, "get_connection_degree", lambda *_: "2nd"), \
+             mock.patch.object(main, "get_btn_type", lambda *_: "connect"), \
+             mock.patch.object(main, "write_log", mock.Mock()), \
+             contextlib.redirect_stdout(io.StringIO()):
+            main.follow_up_accepted(page, 10, set(),
+                                    KnownConversations(names={"nobody at all"}, ok=True))
+        self.assertEqual(visited, [r["url"] for r in recs])
+
     def test_partial_sent_list_never_closes_anyone(self):
         # список собран не целиком: отсутствие в нём ничего не значит
         recs = [self.rec("missing-one")]

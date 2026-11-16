@@ -161,6 +161,86 @@ class JobPageCompany(_Browser):
         self.assertEqual(job["company"], "Fimple")
 
 
+GUEST_NAV = ('<header><nav><a href="https://www.linkedin.com/jobs/search">Jobs</a>'
+             '<a href="https://www.linkedin.com/signup/cold-join?source=jobs">Join now</a>'
+             '<a href="https://www.linkedin.com/login?fromSignIn=true">Sign in</a></nav></header>')
+MEMBER_NAV = ('<header><nav><a href="https://www.linkedin.com/mynetwork/">My Network</a>'
+              '<a href="https://www.linkedin.com/messaging/">Messaging</a>'
+              '<a href="https://www.linkedin.com/notifications/">Notifications</a></nav></header>')
+# 16.11: так вакансия Landmark Group открылась после обрыва сессии
+GUEST_JOB = ("<html><head><title>Product Analyst | Careers | LinkedIn</title></head><body>"
+             + GUEST_NAV + "<main><h1>Product Analyst</h1><section>LinkedIn is the world's "
+             "largest professional network. Sign in to see who you already know.</section>"
+             "</main></body></html>")
+
+
+class SignedOut(_Browser):
+    """Страница, показанная гостю, — та же потеря сессии, что и стена входа."""
+
+    def test_guest_page_stops_the_run(self):
+        self.page.set_content(GUEST_JOB)
+        self.assertTrue(lsr._signed_out(self.page))
+        with self.assertRaises(lsr.SessionLost):
+            lsr.check_session(self.page)
+
+    def test_sign_in_form_alone_is_enough(self):
+        self.page.set_content('<main><form><input name="session_key">'
+                              '<input name="session_password" type="password"></form></main>')
+        self.assertTrue(lsr._signed_out(self.page))
+
+    def test_country_subdomain_counts(self):
+        self.page.set_content('<nav><a href="https://ae.linkedin.com/login">Sign in</a></nav>')
+        self.assertTrue(lsr._signed_out(self.page))
+
+    def test_member_pages_pass(self):
+        pages = {
+            "обычная страница участника": MEMBER_NAV + "<main><h1>Business Analyst</h1></main>",
+            # ссылка на вход в тексте чужой вакансии — не повод останавливаться
+            "ссылка на вход в описании": MEMBER_NAV + '<main><a href="https://www.linkedin.com/'
+                                         'login">apply here</a></main>',
+            "страница без меню и без входа": JOB_PAGE,
+            "профиль с login в адресе": '<main><a href="https://www.linkedin.com/in/loginov-ivan/">'
+                                        "Ivan</a></main>",
+            "чужой сайт со страницей входа": '<main><a href="https://example.com/login">x</a></main>',
+        }
+        for name, html in pages.items():
+            self.page.set_content(html)
+            self.assertFalse(lsr._signed_out(self.page), name)
+            lsr.check_session(self.page)
+
+    @mock.patch.object(lsr, "human_delay", lambda *_: None)
+    def test_guest_job_page_is_not_read(self):
+        url = "https://www.linkedin.com/jobs/view/4484373049/"
+        self.page.route("**/*", lambda route: route.abort())
+        self.page.route(url, lambda route: route.fulfill(body=GUEST_JOB, content_type="text/html"))
+        job = {"url": url, "title": "Product Analyst", "company": "Landmark Group"}
+        with mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            with self.assertRaises(lsr.SessionLost):
+                lsr.load_job_page(self.page, job)
+        # ни «Careers» вместо компании, ни чужого текста вместо описания
+        self.assertEqual(job, {"url": url, "title": "Product Analyst", "company": "Landmark Group"})
+
+    @mock.patch.object(lsr, "human_delay", lambda *_: None)
+    def test_another_page_instead_of_the_job_is_not_read(self):
+        # LinkedIn увёл с адреса вакансии на общий раздел вакансий. Адрес
+        # меняем на самой странице: серверное перенаправление Playwright не
+        # перехватывает, и тест ушёл бы в настоящую сеть.
+        url = "https://www.linkedin.com/jobs/view/4484373049/"
+        self.page.route("**/*", lambda route: route.abort())
+        self.page.route(url, lambda route: route.fulfill(
+            body="<title>Jobs | Acme | LinkedIn</title>"
+                 "<script>history.replaceState(null, '', '/jobs/')</script>" + MEMBER_NAV
+                 + "<main><section>Jobs you may be interested in</section></main>",
+            content_type="text/html"))
+        job = {"url": url, "title": "Product Analyst", "company": "Landmark Group"}
+        out = __import__("io").StringIO()
+        with mock.patch("sys.stdout", new=out):
+            self.assertFalse(lsr.load_job_page(self.page, job))
+        self.assertEqual(self.page.url, "https://www.linkedin.com/jobs/")
+        self.assertIn("Вместо вакансии открылась другая страница", out.getvalue())
+        self.assertEqual(job, {"url": url, "title": "Product Analyst", "company": "Landmark Group"})
+
+
 class JobClosed(_Browser):
     def test_closed(self):
         self.page.set_content("<main><h1>Business Analyst - instashop</h1>"

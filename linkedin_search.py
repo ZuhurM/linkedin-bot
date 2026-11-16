@@ -2,7 +2,8 @@ import os
 import re
 import time, random, json
 from pathlib import Path
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+from playwright.sync_api import (sync_playwright, TimeoutError as PlaywrightTimeout,
+                                 Error as PlaywrightError)
 from config import (LINKEDIN_EMAIL, LINKEDIN_PASSWORD, COOKIES_FILE, SEARCH_QUERIES,
                     SEARCH_LOCATIONS, is_peer_level, matches_peer_profile)
 from message_gen import clean_full_name
@@ -105,13 +106,59 @@ class SessionLost(BaseException):
 _SESSION_WALL_PATHS = {"login", "authwall", "checkpoint", "uas", "signup"}
 
 
+# Гостевая страница. Вакансию, профиль и главную LinkedIn показывает и без
+# входа — по тому же адресу, что участнику, только урезанными и со ссылками
+# «Sign in» / «Join now». По адресу такую потерю сессии не видно. 16.11
+# сессия оборвалась посреди прогона, и следующая вакансия (Product Analyst,
+# Landmark Group) открылась уже гостю: компанией прочиталось «Careers»,
+# описанием — общий текст о LinkedIn, проверка соответствия ответила «с
+# натяжкой», и бот пошёл искать HR «в компании Careers». Остановила его
+# только стена входа на поиске людей; найдись там кто-нибудь с «Careers» в
+# заголовке — письмо ушло бы постороннему.
+# Признак гостя — ссылка или форма входа; признак участника — ссылки меню
+# (сообщения, сеть, уведомления), у гостя их нет. Требуем первое без
+# второго: ссылка на вход в тексте чьей-нибудь вакансии не должна
+# останавливать прогон.
+_SIGNED_OUT_JS = r"""
+() => {
+    const walls = ['login', 'signup', 'uas', 'authwall', 'checkpoint'];
+    const member = ['messaging', 'mynetwork', 'notifications'];
+    let guest = !!document.querySelector(
+        'input[name="session_key"], input[name="session_password"]');
+    let nav = false;
+    for (const a of document.querySelectorAll('a[href]')) {
+        let u;
+        try { u = new URL(a.getAttribute('href'), location.href); } catch (e) { continue; }
+        if (!/(^|\.)linkedin\.com$/.test(u.hostname)) continue;
+        const first = (u.pathname.split('/').filter(Boolean)[0] || '').toLowerCase();
+        if (walls.includes(first)) guest = true;
+        if (member.includes(first)) nav = true;
+    }
+    return guest && !nav;
+}
+"""
+
+
+def _signed_out(page) -> bool:
+    """True, если страница открылась гостю (см. _SIGNED_OUT_JS)."""
+    try:
+        return page.evaluate(_SIGNED_OUT_JS) is True
+    except Exception:
+        # Страница посреди перехода — судить не по чему. Стену входа ловит
+        # проверка адреса, гостевую страницу — следующий же вызов.
+        return False
+
+
 def check_session(page):
-    """Бросает SessionLost, если вместо нужной страницы открылся вход/проверка."""
+    """Бросает SessionLost, если вместо нужной страницы открылся вход/проверка
+    или страница показана гостю — без входа в аккаунт."""
     from urllib.parse import urlparse
     url = page.url or ""
     first = urlparse(url).path.strip("/").split("/", 1)[0].lower()
     if first in _SESSION_WALL_PATHS:
         raise SessionLost(url[:120])
+    if _signed_out(page):
+        raise SessionLost(f"страница открылась без входа в аккаунт: {url[:90]}")
 
 
 # JS: находит карточки вакансий. LinkedIn держит ДВА интерфейса поиска и
@@ -288,6 +335,31 @@ def _collect_cards(page, location, want: int) -> list:
     return merged
 
 
+def _collect_cards_settled(page, location, want: int) -> list:
+    """_collect_cards, переживающий перезагрузку страницы посреди чтения.
+
+    LinkedIn иногда перенаправляет выдачу уже после загрузки (со старого
+    адреса поиска на новый), и чтение обрывается ошибкой «Execution context
+    was destroyed». 16.11 так пропал целиком запрос «Senior Business
+    Analyst» по Дубаю. Новая страница — та же выдача: ждём её и читаем
+    заново, сам запрос не повторяем.
+    """
+    for attempt in range(3):
+        try:
+            return _collect_cards(page, location, want)
+        except PlaywrightError as e:
+            if "Execution context was destroyed" not in str(e) or attempt == 2:
+                raise
+            print("   ↻ Страница перезагрузилась посреди чтения — читаю заново")
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=15000)
+            except PlaywrightTimeout:
+                pass
+            human_delay(2, 4)
+            check_session(page)
+    return []
+
+
 # Меньше стольких карточек на странице — выдача кончилась, следующую не
 # открываем. Полная страница — 23–26 карточек.
 _SHORT_PAGE = 20
@@ -337,7 +409,7 @@ def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
             human_delay(3, 5)
             check_session(page)
 
-            cards = _collect_cards(page, location, max_results - len(results))
+            cards = _collect_cards_settled(page, location, max_results - len(results))
             if not cards:
                 if start == 0:
                     flags = page.evaluate("""
@@ -549,6 +621,14 @@ def load_job_page(page, job: dict) -> bool:
         page.goto(job["url"], wait_until="domcontentloaded", timeout=15000)
         human_delay(2, 3)
         check_session(page)
+        # Та ли страница открылась. LinkedIn умеет увести с адреса вакансии
+        # на что-то своё, и тогда описанием и компанией стали бы чужие
+        # тексты, а вердикт по ним осел бы в памяти (см. _SIGNED_OUT_JS).
+        # Номер вакансии в адресе остаётся при любом виде её страницы.
+        job_id = re.search(r"/jobs/view/(\d+)", job["url"])
+        if job_id and job_id.group(1) not in (page.url or ""):
+            print(f"   ⚠️ Вместо вакансии открылась другая страница: {(page.url or '')[:90]}")
+            return False
 
         # Скроллим постепенно чтобы загрузить lazy-блоки
         for pos in [400, 800, 1200, 1800]:

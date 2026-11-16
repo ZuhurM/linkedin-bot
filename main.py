@@ -94,6 +94,12 @@ def job_status(page, job_url: str, title: str, company: str,
 # вакансия к тому времени почти наверняка закрыта.
 FOLLOW_UP_DAILY_DAYS = 21
 FOLLOW_UP_GIVE_UP_DAYS = 60
+# Сколько профилей из очереди открывать за один прогон. Обычно их единицы:
+# открываются только те, кого нет среди висящих приглашений. Но 16.11 после
+# отзыва сорока приглашений разом бот открыл 42 профиля за четыре минуты, по
+# одному каждые шесть секунд, — а через двадцать минут LinkedIn завершил
+# сессию. Остальные ждут следующего прогона: с ними ничего не случится.
+FOLLOW_UP_CHECKS_PER_RUN = 15
 
 
 def _invite_age(rec: dict, today: date):
@@ -203,8 +209,19 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
     print(f"\n🤝 Проверяю {len(records)} — их нет среди висящих приглашений "
           f"(висят ещё {len(waiting)}" + (f", отложены {len(resting)}" if resting else "")
           + ")...")
+    if len(records) > FOLLOW_UP_CHECKS_PER_RUN:
+        # Свежие приглашения — первыми: принимают в основном в первые дни,
+        # а у давних скорее отозвано, и письма там никто не ждёт.
+        def age_key(r):
+            age = _invite_age(r, today)
+            return (age is None, age or 0)
+        records.sort(key=age_key)
+        print(f"   ⏸  За прогон открываю не больше {FOLLOW_UP_CHECKS_PER_RUN} профилей — "
+              f"остальных {len(records) - FOLLOW_UP_CHECKS_PER_RUN} проверю в следующие прогоны")
+        records = records[:FOLLOW_UP_CHECKS_PER_RUN]
     delivered = 0        # доставленные письма — из них складывается лимит
     tried = 0            # все попытки — предохранитель от зацикливания
+    opened = 0           # открытые профили — между ними пауза
 
     for rec in records:
         if delivered >= remaining:
@@ -221,6 +238,9 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
             continue
 
         try:
+            if opened:
+                human_delay(4, 8)   # профили подряд без паузы — почерк скрипта
+            opened += 1
             page.goto(rec["url"], wait_until="domcontentloaded", timeout=20000)
             human_delay(2, 3)
             # Без этого после потери сессии дожим обходил бы всю очередь

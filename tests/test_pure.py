@@ -961,6 +961,54 @@ class JobSearchPaging(unittest.TestCase):
         self.assertEqual((len(jobs), loads), (24, 2))
 
 
+class SearchPageReload(unittest.TestCase):
+    """Выдача перезагрузилась посреди чтения — читаем заново, запрос не теряем."""
+
+    GONE = "Page.evaluate: Execution context was destroyed, most likely because of a navigation"
+
+    def cards(self, n):
+        return [{"id": str(i), "title": "Business Analyst", "company": "Acme",
+                 "location": "Dubai"} for i in range(n)]
+
+    def run_search(self, feed):
+        from playwright.sync_api import Error
+        feed = [Error(x) if isinstance(x, str) else x for x in feed]
+        page, out = mock.Mock(), __import__("io").StringIO()
+        with mock.patch.object(lsr, "_collect_cards", side_effect=feed) as collect, \
+             mock.patch.object(lsr, "check_session"), \
+             mock.patch.object(lsr, "human_delay"), \
+             mock.patch("sys.stdout", new=out):
+            jobs = lsr.search_jobs(page, "Senior Business Analyst", "Dubai", max_results=40)
+        return jobs, page.goto.call_count, collect.call_count, out.getvalue()
+
+    def test_reload_mid_read_is_read_again(self):
+        # 16.11: «Senior Business Analyst» по Дубаю пропал целиком
+        jobs, loads, reads, _ = self.run_search([self.GONE, self.cards(7)])
+        self.assertEqual((len(jobs), loads, reads), (7, 1, 2))     # страницу заново не открывали
+
+    def test_gives_up_after_three_reloads(self):
+        jobs, loads, reads, out = self.run_search([self.GONE] * 3 + [self.cards(7)])
+        self.assertEqual((jobs, loads, reads), ([], 1, 3))
+        self.assertIn("Ошибка", out)
+
+    def test_other_errors_are_not_retried(self):
+        jobs, _, reads, out = self.run_search(["Page.evaluate: Target closed", self.cards(7)])
+        self.assertEqual((jobs, reads), ([], 1))
+        self.assertIn("Target closed", out)
+
+    def test_session_lost_after_reload_stops_the_run(self):
+        # перезагрузка могла оказаться стеной входа
+        from playwright.sync_api import Error
+        page = mock.Mock()
+        with mock.patch.object(lsr, "_collect_cards", side_effect=Error(self.GONE)), \
+             mock.patch.object(lsr, "check_session",
+                               side_effect=[None, lsr.SessionLost("login")]), \
+             mock.patch.object(lsr, "human_delay"), \
+             mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            with self.assertRaises(lsr.SessionLost):
+                lsr.search_jobs(page, "Business Analyst", "Dubai", max_results=40)
+
+
 class Ranking(unittest.TestCase):
     """Порядок обхода вакансий — по ответу модели, массиву номеров."""
 
