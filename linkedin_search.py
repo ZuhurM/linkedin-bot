@@ -48,8 +48,11 @@ def login(page, context):
     except Exception:
         pass
 
-    # Пароль прошёл без капчи — человек не нужен, едем дальше.
-    if is_logged_in(page):
+    # Пароль прошёл без капчи — человек не нужен, едем дальше. Если же
+    # LinkedIn показал проверку (код двухфакторной защиты, капча), со
+    # страницы не уходим: is_logged_in открывает ленту, и проверка была бы
+    # брошена — пришлось бы входить заново и ждать второй код.
+    if not _on_session_wall(page) and is_logged_in(page):
         save_cookies(context)
         return
 
@@ -66,11 +69,17 @@ def login(page, context):
     print("\n" + "="*55)
     print("👆 ДЕЙСТВИЕ ТРЕБУЕТСЯ:")
     print("   1. Посмотри на открытый браузер Chrome")
-    print("   2. Если есть капча/верификация — пройди её")
+    print("   2. Если LinkedIn просит код подтверждения, капчу или пароль — введи")
     print("   3. Убедись что видишь LinkedIn Feed (ленту)")
     print("   4. Вернись в Terminal и нажми ENTER")
     print("="*55)
     input("   ➡️  Нажми ENTER когда видишь ленту: ")
+    # Верим ленте, а не нажатию: cookies невошедшего браузера затёрли бы
+    # файл, а прогон упёрся бы в стену входа на первой же странице.
+    if not is_logged_in(page):
+        print("\n🛑 Вход не подтверждён: лента не открылась. Cookies не сохраняю —")
+        print("   запусти ещё раз и нажми ENTER, когда лента будет на экране.")
+        raise SystemExit(2)
     save_cookies(context)
     print("✅ Cookies сохранены!")
     human_delay(2, 3)
@@ -149,13 +158,18 @@ def _signed_out(page) -> bool:
         return False
 
 
+def _on_session_wall(page) -> bool:
+    """True, если открыта страница входа или проверки безопасности."""
+    from urllib.parse import urlparse
+    first = urlparse(page.url or "").path.strip("/").split("/", 1)[0].lower()
+    return first in _SESSION_WALL_PATHS
+
+
 def check_session(page):
     """Бросает SessionLost, если вместо нужной страницы открылся вход/проверка
     или страница показана гостю — без входа в аккаунт."""
-    from urllib.parse import urlparse
     url = page.url or ""
-    first = urlparse(url).path.strip("/").split("/", 1)[0].lower()
-    if first in _SESSION_WALL_PATHS:
+    if _on_session_wall(page):
         raise SessionLost(url[:120])
     if _signed_out(page):
         raise SessionLost(f"страница открылась без входа в аккаунт: {url[:90]}")

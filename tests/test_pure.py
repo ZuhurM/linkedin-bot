@@ -961,6 +961,64 @@ class JobSearchPaging(unittest.TestCase):
         self.assertEqual((len(jobs), loads), (24, 2))
 
 
+class SignIn(unittest.TestCase):
+    """Вход с проверкой: код двухфакторной защиты вводит человек (16.11)."""
+
+    FEED = "https://www.linkedin.com/feed/"
+    CODE = "https://www.linkedin.com/checkpoint/challenge/AgFxyz"
+
+    def sign_in(self, after_submit, tty, feed_opens=True):
+        """after_submit — где оказался браузер после отправки пароля."""
+        page, context = mock.Mock(), mock.Mock()
+        page.url = "https://www.linkedin.com/login"
+        page.click.side_effect = lambda *_: setattr(page, "url", after_submit)
+        opened = []
+
+        def goto(url, **_):
+            opened.append(url)
+            if url == self.FEED:
+                page.url = self.FEED if feed_opens else "https://www.linkedin.com/uas/login"
+        page.goto.side_effect = goto
+        saved, out = mock.Mock(), __import__("io").StringIO()
+        stdin = mock.Mock()
+        stdin.isatty.return_value = tty
+        code = None
+        with mock.patch.object(lsr, "LINKEDIN_EMAIL", "someone@example.test"), \
+             mock.patch.object(lsr, "LINKEDIN_PASSWORD", "not-a-real-one"), \
+             mock.patch.object(lsr, "save_cookies", saved), \
+             mock.patch.object(lsr, "human_delay"), \
+             mock.patch("builtins.input", return_value=""), \
+             mock.patch("sys.stdin", stdin), \
+             mock.patch("sys.stdout", new=out):
+            try:
+                lsr.login(page, context)
+            except SystemExit as e:
+                code = e.code
+        return {"feed_loads": opened.count(self.FEED), "saved": saved.call_count,
+                "exit": code, "out": out.getvalue()}
+
+    def test_password_alone_is_enough_when_no_check(self):
+        r = self.sign_in(self.FEED, tty=False)
+        self.assertEqual((r["saved"], r["exit"]), (1, None))
+        self.assertNotIn("ДЕЙСТВИЕ", r["out"])
+
+    def test_code_page_is_not_abandoned(self):
+        # раньше бот сразу открывал ленту и бросал страницу с кодом
+        r = self.sign_in(self.CODE, tty=True)
+        self.assertIn("ДЕЙСТВИЕ", r["out"])
+        self.assertEqual(r["feed_loads"], 1)          # только проверка после ENTER
+        self.assertEqual((r["saved"], r["exit"]), (1, None))
+
+    def test_code_page_without_terminal_stops(self):
+        r = self.sign_in(self.CODE, tty=False)
+        self.assertEqual((r["saved"], r["exit"], r["feed_loads"]), (0, 2, 0))
+
+    def test_enter_without_feed_saves_nothing(self):
+        r = self.sign_in(self.CODE, tty=True, feed_opens=False)
+        self.assertEqual((r["saved"], r["exit"]), (0, 2))
+        self.assertIn("Вход не подтверждён", r["out"])
+
+
 class SearchPageReload(unittest.TestCase):
     """Выдача перезагрузилась посреди чтения — читаем заново, запрос не теряем."""
 
