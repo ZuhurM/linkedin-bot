@@ -71,7 +71,7 @@ class MainFlow(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def run_main(self, *, connects_week=0, jobs=(), people=(), results=(), convos=None,
-                 model_ok=True, company_people=None):
+                 model_ok=True, company_people=None, follow_up=(0, 0)):
         """Прогон main() с подменами → (вывод, кому ушли обращения, сбор вакансий).
 
         Подменённый дожим лежит в self.follow_up, запуск браузера — в
@@ -89,7 +89,7 @@ class MainFlow(unittest.TestCase):
 
         if convos is None:
             convos = KnownConversations(names={"someone else entirely"}, ok=True)
-        self.follow_up = mock.Mock(return_value=(0, 0))
+        self.follow_up = mock.Mock(return_value=follow_up)
         collect = mock.Mock(return_value=[dict(j) for j in jobs])
         # поиск людей в компании: company_people(hr) → список; по умолчанию никого
         self.company_search = mock.Mock(
@@ -147,6 +147,46 @@ class InviteLimit(MainFlow):
                                      results=[CONNECT, CONNECT, CONNECT])
         self.assertEqual(sent, ["https://www.linkedin.com/in/p1/"])
         self.assertIn("исчерпан посреди прогона", out)
+
+
+class RunCaps(MainFlow):
+    """Щадящий режим: объём одного прогона ограничен (после 16.11)."""
+
+    def jobs(self, n):
+        return [{"url": f"https://www.linkedin.com/jobs/view/{i}/", "title": "Business Analyst",
+                 "company": f"Company {i}", "location": "Dubai", "description": "",
+                 "recruiters": []} for i in range(n)]
+
+    def test_no_more_than_the_cap_of_vacancy_pages(self):
+        with mock.patch.object(main, "MAX_JOBS_PER_RUN", 4):
+            out, sent, _ = self.run_main(jobs=self.jobs(10))
+        self.assertEqual(out.count("Загружаю вакансию"), 4)
+        self.assertIn("Потолок вакансий за прогон (4)", out)
+        self.assertEqual(sent, [])
+
+    def test_people_search_cap_stops_before_a_job_is_marked_empty(self):
+        done = [0]
+
+        def company_people(hr):
+            done[0] += 4                      # вакансия без рекрутеров — четыре поиска
+            return []
+        marked = mock.Mock()
+        with mock.patch.object(main, "MAX_PEOPLE_SEARCHES_PER_RUN", 10), \
+             mock.patch.object(main, "people_searches_done", lambda: done[0]), \
+             mock.patch.object(main, "mark_job", marked):
+            out, sent, _ = self.run_main(jobs=self.jobs(8), company_people=company_people)
+        # 0 и 4 поиска — берём вакансию, при 8 четыре уже не помещаются в 10
+        self.assertEqual(self.company_search.call_count, 2)
+        self.assertEqual(marked.call_count, 2)
+        self.assertEqual(out.count("Загружаю вакансию"), 2)
+        self.assertIn("Потолок поисков людей за прогон: открыто 8 из 10", out)
+
+    def test_budget_spent_on_follow_up_skips_the_search(self):
+        with mock.patch.object(main, "MAX_ACTIONS_PER_RUN", 3):
+            out, sent, collect = self.run_main(jobs=self.jobs(3), follow_up=(1, 3))
+        collect.assert_not_called()
+        self.assertIn("вакансии не собираю", out)
+        self.assertEqual(sent, [])
 
 
 class KeepAwake(MainFlow):
@@ -264,6 +304,13 @@ class PeerNextToRecruiters(MainFlow):
 
 
 class FailStreak(MainFlow):
+    def setUp(self):
+        super().setUp()
+        # здесь проверяется серия неудач, а не потолок обращений щадящего режима
+        cap = mock.patch.object(main, "MAX_ACTIONS_PER_RUN", 30)
+        cap.start()
+        self.addCleanup(cap.stop)
+
     def test_pending_invites_are_not_a_breakage(self):
         # у шестерых подряд приглашение уже висит — это не поломка
         people = [_person(n) for n in range(1, 7)]

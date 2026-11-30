@@ -6,7 +6,27 @@ from playwright.sync_api import (sync_playwright, TimeoutError as PlaywrightTime
                                  Error as PlaywrightError)
 from config import (LINKEDIN_EMAIL, LINKEDIN_PASSWORD, COOKIES_FILE, SEARCH_QUERIES,
                     SEARCH_LOCATIONS, is_peer_level, matches_peer_profile)
+import config as _cfg
 from message_gen import clean_full_name
+
+# Настройки, появившиеся позже config.py у пользователя, — по умолчанию
+# щадящие.
+SEARCH_PAGES_PER_QUERY = getattr(_cfg, "SEARCH_PAGES_PER_QUERY", 1)
+
+# Сколько поисков людей уходит на одну вакансию в худшем случае: три запроса
+# про кадровика и один про коллегу.
+PEOPLE_SEARCHES_PER_JOB = 4
+_people_searches = 0
+
+
+def people_searches_done() -> int:
+    """Сколько страниц поиска людей открыто за прогон."""
+    return _people_searches
+
+
+def reset_people_searches():
+    global _people_searches
+    _people_searches = 0
 
 
 def human_delay(min_s=1.5, max_s=4.0):
@@ -401,7 +421,7 @@ def search_jobs(page, query: str, location: str, max_results: int = 15) -> list:
     page_size = 25
 
     try:
-        for start in range(0, 100, page_size):
+        for start in range(0, page_size * SEARCH_PAGES_PER_QUERY, page_size):
             if len(results) >= max_results:
                 break
 
@@ -963,6 +983,8 @@ def find_company_contacts(page, job: dict, hr: bool = True) -> list:
 
     def search(keywords: str) -> list:
         """Люди по запросу, у которых компания подтверждена карточкой."""
+        global _people_searches
+        _people_searches += 1
         # Компанию кладём прямо в запрос: так среди выдачи её сотрудников
         # больше (7 из 15 против 5 из 15 с company=), а отсев — по карточке.
         url = (f"https://www.linkedin.com/search/results/people/"

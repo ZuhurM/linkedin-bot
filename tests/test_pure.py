@@ -924,7 +924,7 @@ class ModelErrors(unittest.TestCase):
 class JobSearchPaging(unittest.TestCase):
     """Когда поиск вакансий идёт на следующую страницу, а когда — нет."""
 
-    def search(self, pages, want=40):
+    def search(self, pages, want=40, pages_limit=4):
         """pages — сколько карточек отдаёт каждая страница (или готовые списки)."""
         ids = iter(range(10 ** 6))
         feed = [p if isinstance(p, list) else
@@ -933,11 +933,17 @@ class JobSearchPaging(unittest.TestCase):
         page = mock.Mock()
         with mock.patch.object(lsr, "_collect_cards",
                                side_effect=lambda *_: feed.pop(0) if feed else []), \
+             mock.patch.object(lsr, "SEARCH_PAGES_PER_QUERY", pages_limit), \
              mock.patch.object(lsr, "check_session"), \
              mock.patch.object(lsr, "human_delay"), \
              mock.patch("sys.stdout", new=__import__("io").StringIO()):
             jobs = lsr.search_jobs(page, "Business Analyst", "Dubai", max_results=want)
         return jobs, page.goto.call_count
+
+    def test_page_limit_stops_the_search(self):
+        # щадящий режим: одна страница на запрос, даже если есть вторая
+        jobs, loads = self.search([24, 25], pages_limit=1)
+        self.assertEqual((len(jobs), loads), (24, 1))
 
     def test_page_of_24_is_not_the_end(self):
         # ноябрь: «Business Analyst» по Абу-Даби обрывался на 24 каждый прогон
@@ -1017,6 +1023,26 @@ class SignIn(unittest.TestCase):
         r = self.sign_in(self.CODE, tty=True, feed_opens=False)
         self.assertEqual((r["saved"], r["exit"]), (0, 2))
         self.assertIn("Вход не подтверждён", r["out"])
+
+
+class PeopleSearchCount(unittest.TestCase):
+    """Каждая открытая страница поиска людей идёт в потолок прогона."""
+
+    def test_every_search_page_is_counted(self):
+        page = mock.Mock()
+        job = {"company": "Acme", "title": "Business Analyst", "direction": "ba"}
+        lsr.reset_people_searches()
+        with mock.patch.object(lsr, "_extract_people_from_search", return_value=[]), \
+             mock.patch.object(lsr, "check_session"), \
+             mock.patch.object(lsr, "human_delay"), \
+             mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            lsr.find_company_contacts(page, job)
+            self.assertEqual(lsr.people_searches_done(), lsr.PEOPLE_SEARCHES_PER_JOB)
+            lsr.find_company_contacts(page, job, hr=False)
+        self.assertEqual(lsr.people_searches_done(), lsr.PEOPLE_SEARCHES_PER_JOB + 1)
+        self.assertEqual(page.goto.call_count, lsr.people_searches_done())
+        lsr.reset_people_searches()
+        self.assertEqual(lsr.people_searches_done(), 0)
 
 
 class SearchPageReload(unittest.TestCase):

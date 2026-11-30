@@ -180,9 +180,11 @@ DIRECTIONS = {
         # из пяти таких вакансий в памяти проверку опыта не прошла ни одна.
         # Если через несколько прогонов они так и не дадут подходящих —
         # убрать: каждый запрос стоит четырёх страниц поиска за прогон.
-        "queries": ["Business Analyst", "Senior Business Analyst",
-                    "Strategy Analyst", "Commercial Analyst", "Product Analyst",
-                    "Data Analyst", "Business Intelligence Analyst"],
+        # 30.11: после ограничения аккаунта (16.11) оставлены два запроса.
+        # Остальные из замера — "Senior Business Analyst", "Commercial
+        # Analyst", "Product Analyst", "Data Analyst", "Business Intelligence
+        # Analyst" — возвращать только вместе с решением о нагрузке.
+        "queries": ["Business Analyst", "Strategy Analyst"],
         "target": [
             "business analyst", "business analysis", "ba /", "/ ba",
             "data analyst", "systems analyst", "system analyst",
@@ -207,8 +209,8 @@ DIRECTIONS = {
         # поэтому широкий запрос снова безопасен. Сузившие оставлены: у
         # широкого выборка обрезана на сороковой вакансии, и айтишные,
         # лежащие ниже, видны только по своему запросу.
-        "queries": ["Project Manager", "IT Project Manager",
-                    "Digital Project Manager", "Technical Project Manager"],
+        # 30.11: из четырёх оставлен широкий — см. выше про нагрузку.
+        "queries": ["Project Manager"],
         # Приставки и хвосты не перечисляем: сверка идёт подстрокой по
         # названию в нижнем регистре, поэтому «Senior Project Manager»,
         # «Project Manager II» и «Assistant Project Manager» подходят сами.
@@ -402,7 +404,18 @@ MAX_MESSAGES_PER_DAY = 10
 # Предохранитель: сколько всего обращений к людям (сообщения + connect +
 # неудачные попытки) допустимо за ОДИН прогон. Нужен на случай, когда
 # что-то ломается и бот иначе пошёл бы по десяткам живых профилей подряд.
-MAX_ACTIONS_PER_RUN = 30
+MAX_ACTIONS_PER_RUN = 5
+
+# --- Щадящий режим ---
+# 16.11 LinkedIn временно ограничил аккаунт «за необычно большой объём данных
+# профилей»: в тот день бот трижды прошёл по 22 поиска в две страницы, открыл
+# около 150 вакансий и десятки профилей. Эти потолки режут объём одного
+# прогона; безопасным LinkedIn не гарантирует никакой, а прогон — не чаще
+# одного в день. Поднимать только осознанно.
+SEARCH_PAGES_PER_QUERY      = 1    # страниц выдачи на запрос и город
+MAX_JOBS_PER_RUN            = 15   # открытых страниц вакансий
+MAX_PEOPLE_SEARCHES_PER_RUN = 12   # поисков людей в компаниях
+FOLLOW_UP_CHECKS_PER_RUN    = 5    # профилей из очереди приглашений
 # Недельный потолок приглашений. У LinkedIn он свой (порядка 100-200 для
 # бесплатного аккаунта) и при переборе запросы молча отклоняются. Держим
 # запас, чтобы упереться в наш лимит раньше, чем в их.

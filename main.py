@@ -21,6 +21,9 @@ from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS
 # умолчанию, чтобы старый конфиг не ломал запуск.
 MAX_FAIL_STREAK = getattr(_cfg, "MAX_FAIL_STREAK", 5)
 EXCLUDE_REMOTE_JOBS = getattr(_cfg, "EXCLUDE_REMOTE_JOBS", False)
+# Потолки объёма за прогон (см. «Щадящий режим» в конфиге).
+MAX_JOBS_PER_RUN = getattr(_cfg, "MAX_JOBS_PER_RUN", 15)
+MAX_PEOPLE_SEARCHES_PER_RUN = getattr(_cfg, "MAX_PEOPLE_SEARCHES_PER_RUN", 12)
 
 
 def is_remote(job: dict) -> bool:
@@ -33,7 +36,8 @@ def is_remote(job: dict) -> bool:
 from linkedin_search import (get_browser_context, login, load_cookies, save_cookies,
                              is_logged_in, collect_all_jobs, load_job_page,
                              hiring_team_from_page, find_company_contacts,
-                             SessionLost, check_session)
+                             SessionLost, check_session, people_searches_done,
+                             reset_people_searches, PEOPLE_SEARCHES_PER_JOB)
 from message_gen import (generate_message, generate_referral_message,
                          generate_followup_message, score_job_relevance, assess_fit,
                          FIT_RULES_REV, ModelUnavailable, check_model, clean_full_name)
@@ -94,12 +98,13 @@ def job_status(page, job_url: str, title: str, company: str,
 # вакансия к тому времени почти наверняка закрыта.
 FOLLOW_UP_DAILY_DAYS = 21
 FOLLOW_UP_GIVE_UP_DAYS = 60
-# Сколько профилей из очереди открывать за один прогон. Обычно их единицы:
+# Сколько профилей из очереди открывать за один прогон (в конфиге
+# FOLLOW_UP_CHECKS_PER_RUN). Обычно их единицы:
 # открываются только те, кого нет среди висящих приглашений. Но 16.11 после
 # отзыва сорока приглашений разом бот открыл 42 профиля за четыре минуты, по
 # одному каждые шесть секунд, — а через двадцать минут LinkedIn завершил
 # сессию. Остальные ждут следующего прогона: с ними ничего не случится.
-FOLLOW_UP_CHECKS_PER_RUN = 15
+FOLLOW_UP_CHECKS_PER_RUN = getattr(_cfg, "FOLLOW_UP_CHECKS_PER_RUN", 5)
 
 
 def _invite_age(rec: dict, today: date):
@@ -676,6 +681,8 @@ def main():
         return
     print(f"📨 Сообщений можно отправить: {messages_left} из {MAX_MESSAGES_PER_DAY}")
     print(f"🛡  Потолок обращений за прогон: {MAX_ACTIONS_PER_RUN}")
+    print(f"🐢 Щадящий режим: вакансий до {MAX_JOBS_PER_RUN}, поисков людей до "
+          f"{MAX_PEOPLE_SEARCHES_PER_RUN}, профилей из очереди до {FOLLOW_UP_CHECKS_PER_RUN}")
 
     # Недельный потолок приглашений — отдельный от дневного лимита сообщений.
     connects_week = get_connects_last_week()
@@ -710,6 +717,7 @@ def main():
     # останавливается (см. __main__).
     check_model()
     print("🧠 Модель отвечает")
+    reset_people_searches()
 
     with sync_playwright() as playwright:
         browser, context = get_browser_context(playwright)
@@ -776,6 +784,17 @@ def main():
             print("=" * 55)
             return
 
+        # Дожим выбрал весь потолок обращений — новых людей брать некому, и
+        # поиски были бы пустой нагрузкой на аккаунт.
+        if follow_up_tries >= MAX_ACTIONS_PER_RUN:
+            print(f"\n✅ Потолок обращений за прогон выбран дожимом принявших "
+                  f"({follow_up_tries}/{MAX_ACTIONS_PER_RUN}) — вакансии не собираю.")
+            _close(browser, context)
+            print("\n" + "=" * 55)
+            print_summary()
+            print("=" * 55)
+            return
+
         # Сбор вакансий. Берём глубже 15 свежайших: отработанные отсеются
         # ниже, и без запаса после пары дней бот оставался без новых людей.
         print("\n🔍 Собираю вакансии...")
@@ -797,6 +816,7 @@ def main():
         actions = follow_up_tries       # любые обращения — против потолка прогона;
                                         # дожим тоже обращения, раньше он не считался
         fail_streak = 0                 # неудачи подряд — признак поломки
+        jobs_opened = 0                 # открытые страницы вакансий
 
         def budget_left():
             return (messages_sent < messages_left
@@ -893,10 +913,22 @@ def main():
                     print(f"\n✅ Бюджет прогона исчерпан: сообщений {messages_sent}/"
                           f"{messages_left}, обращений {actions}/{MAX_ACTIONS_PER_RUN}")
                 break
+            if jobs_opened >= MAX_JOBS_PER_RUN:
+                print(f"\n✅ Потолок вакансий за прогон ({MAX_JOBS_PER_RUN}) — "
+                      "остальные в следующий раз")
+                break
+            # Останавливаемся заранее: оборванный на середине поиск людей
+            # записал бы вакансию как «без контактов».
+            if people_searches_done() + PEOPLE_SEARCHES_PER_JOB > MAX_PEOPLE_SEARCHES_PER_RUN:
+                print(f"\n✅ Потолок поисков людей за прогон: открыто "
+                      f"{people_searches_done()} из {MAX_PEOPLE_SEARCHES_PER_RUN} — "
+                      "остальные вакансии в следующий раз")
+                break
 
             print(f"\n📋 {job['title']} — {job['company']} "
                   f"[{DIRECTIONS[job['direction']]['role']}]")
             print("   📄 Загружаю вакансию...")
+            jobs_opened += 1
             if not load_job_page(page, job):
                 print("   ⏭️  Страница вакансии не загрузилась — вернусь в следующий раз")
                 continue
