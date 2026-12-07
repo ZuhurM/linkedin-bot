@@ -839,6 +839,9 @@ _CARD_SKIP = ("past", "summary", "certifications", "skills")
 # работодателя, и приглашения ушли людям, не связанным с вакансией.
 _COMPANY_PLACEHOLDERS = {"confidential", "undisclosed", "stealth", "anonymous"}
 
+# Связки, на которых ключ компании не кончается (см. _company_key)
+_KEY_LINKS = {"of", "and", "&", "al", "el", "for", "de", "the", "bin"}
+
 
 def _company_words(company: str) -> list:
     """Слова названия без пояснений, артиклей и хвостов («Group», «LLC», «UAE»)."""
@@ -864,15 +867,30 @@ def _company_key(company: str) -> str:
     Значимого слова нет или компания скрыта — пустая строка, и людей не
     ищем вовсе: из «UAE» выходил ключ «uae», из «Confidential» —
     «confidential», и под них подходит кто угодно.
+
+    Фраза не кончается связкой: «University of Wollongong in Dubai» давал
+    ключ «university of» (07.12), под него подходит сотрудник любого
+    университета, а четыре поиска людей ушли впустую. Теперь —
+    «university of wollongong», «roads and transport», «majid al futtaim».
+    Если после связки слова нет, ключа нет.
     """
     all_words = re.findall(r"[\w&.-]+", (company or "").lower())
     if any(w in _COMPANY_PLACEHOLDERS for w in all_words):
         return ""
     words = _company_words(company)
+    # Те же слова, но с хвостом: в «University of Dubai» хвост «dubai»
+    # срезан как место, а без него фраза кончилась бы на «of».
+    full = re.findall(r"[\w&.-]+", _COMPANY_CUT.split((company or "").lower(), 1)[0])
+    lead = full.index(words[0]) if words else 0
     for i, w in enumerate(words):
         # «e&» (бывший Etisalat) — короткое, но название
         if (len(w) >= 3 or "&" in w) and w not in _COMPANY_STOPWORDS:
-            return " ".join(words[:i + 2])
+            n = min(i + 2, len(words))
+            while full[lead + n - 1] in _KEY_LINKS:
+                if lead + n >= len(full):
+                    return ""
+                n += 1
+            return " ".join(full[lead:lead + n])
     return ""
 
 

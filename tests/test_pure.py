@@ -331,6 +331,15 @@ class CompanyCheck(unittest.TestCase):
                              ("General Pension and Social Security Authority", "general pension"),
                              ("Dicetek LLC", "dicetek"), ("e& (etisalat and)", "e&")):
             self.assertEqual(lsr._company_key(company), key, company)
+        # 07.12: ключ кончался связкой — «university of» есть у любого вуза
+        for company, key in (("University of Wollongong in Dubai", "university of wollongong"),
+                             ("Roads and Transport Authority", "roads and transport"),
+                             ("Majid Al Futtaim", "majid al futtaim"),
+                             ("University of Dubai", "university of dubai"),
+                             ("The Bank of the West", "bank of the west"),
+                             ("Johnson & Johnson", "johnson & johnson")):
+            self.assertEqual(lsr._company_key(company), key, company)
+        self.assertEqual(lsr._company_key("Friends of"), "")
         # 04.11: криво разобранная карточка дала компанию «UAE» — ключа нет,
         # раньше выходило «uae», под которое подходит почти любой профиль
         for junk in ("UAE", "Abu Dhabi", "Hybrid", "Dubai, UAE"):
@@ -353,6 +362,11 @@ class CompanyCheck(unittest.TestCase):
         self.assertFalse(lsr._works_at({"raw": "A\nHR\nPast: Recruiter at talabat"}, "talabat"))
         self.assertTrue(lsr._works_at({"raw": "N\nSenior Recruiter, LanceSoft Inc"}, "LanceSoft Middle East"))
         self.assertFalse(lsr._works_at({"raw": ""}, "talabat"))
+        # 07.12: другой университет — не сотрудник University of Wollongong
+        uow = "University of Wollongong in Dubai"
+        self.assertFalse(lsr._works_at({"raw": "S\nHR Officer at University of Sharjah"}, uow))
+        self.assertTrue(lsr._works_at({"raw": "S\nRecruiter at University of Wollongong in Dubai"}, uow))
+        self.assertTrue(lsr._works_at({"raw": "M\nAnalyst at Majid Al Futtaim"}, "Majid Al Futtaim"))
 
     def card(self, name, *lines):
         return {"name": name, "raw": "\n\n".join((name,) + lines)}
