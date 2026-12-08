@@ -842,6 +842,37 @@ class LogAndState(unittest.TestCase):
         logger.set_job_fit("https://x/jobs/view/8/", "fit", "ok")
         self.assertEqual(logger.skip_job_reason("https://x/jobs/view/8/", logger.load_jobs_state()), "")
 
+    def test_reposted_mismatch_is_skipped(self):
+        # 07.12: RapidData выкладывала одну вакансию под новыми номерами,
+        # и бот каждый раз открывал её и отклонял
+        today = datetime.now().strftime("%Y-%m-%d")
+        old = (datetime.now() - timedelta(days=120)).strftime("%Y-%m-%d")
+        miss = lambda t, c, d=today, rev=2: {"status": "", "title": t, "company": c,
+                                             "fit": "mismatch", "fit_rev": rev, "fit_checked": d}
+        st = {
+            "u1": miss("Business Analyst", "RapidData"),
+            "u2": miss("Business  Analyst ", "rapiddata"),      # регистр и пробелы — та же
+            # Halian: отказ, потом подошла — не пропускаем никогда
+            "h1": miss("Senior Project Manager", "Halian"),
+            "h2": miss("Senior Project Manager", "Halian"),
+            "h3": dict(miss("Senior Project Manager", "Halian"), fit="fit"),
+            # один отказ — мало
+            "s1": miss("Business Analyst", "Synechron"),
+            # отказы давние или по прежним правилам — не считаются
+            "o1": miss("Project Manager", "Old Co", old), "o2": miss("Project Manager", "Old Co", old),
+            "r1": miss("Project Manager", "Rev Co", rev=1), "r2": miss("Project Manager", "Rev Co", rev=1),
+            # за «Confidential» — разные компании
+            "c1": miss("Project Manager", "Confidential"), "c2": miss("Project Manager", "Confidential"),
+        }
+        rep = logger.rejected_repeats(st, fit_rev=2)
+        job = lambda t, c: {"url": "https://x/jobs/view/99/", "title": t, "company": c}
+        self.assertTrue(logger.is_rejected_repeat(job("Business Analyst", "RapidData"), rep))
+        for t, c in (("Senior Project Manager", "Halian"), ("Business Analyst", "Synechron"),
+                     ("Project Manager", "Old Co"), ("Project Manager", "Rev Co"),
+                     ("Project Manager", "Confidential"), ("Senior Business Analyst", "RapidData"),
+                     ("Business Analyst", "Other")):
+            self.assertFalse(logger.is_rejected_repeat(job(t, c), rep), (t, c))
+
     def test_closed_vacancy_is_skipped(self):
         url = "https://x/jobs/view/11/"
         logger.mark_job(url, "closed", "BA - instashop", "talabat")

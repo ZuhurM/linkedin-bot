@@ -513,6 +513,46 @@ def skip_job_reason(url: str, state: dict, fit_rev=None) -> str:
     return ""
 
 
+# Повторная выкладка одной и той же вакансии под новым номером: RapidData
+# выложила «Business Analyst» четыре раза, и бот четырежды открывал её и
+# отклонял (нужен опыт с API). Одного отказа для пропуска мало: у Halian
+# первая «Senior Project Manager» требовала китайский, а следующие четыре
+# с тем же названием подошли. Поэтому пропускаем, только если отказов было
+# не меньше двух за последние 90 дней и ни разу вакансия не подошла.
+REPEAT_MISMATCH_MIN = 2
+REPEAT_MISMATCH_DAYS = 90
+# Скрытый работодатель: под «Confidential» — разные компании
+_HIDDEN_COMPANY = ("confidential", "undisclosed", "stealth", "anonymous")
+
+
+def _job_key(title: str, company: str) -> tuple:
+    norm = lambda s: " ".join((s or "").lower().split())
+    return norm(company), norm(title)
+
+
+def rejected_repeats(state: dict, fit_rev=None) -> set:
+    """Пары (компания, название), где опыта не хватало раз за разом."""
+    from datetime import timedelta
+    cutoff = (datetime.now() - timedelta(days=REPEAT_MISMATCH_DAYS)).strftime("%Y-%m-%d")
+    misses, suited = {}, set()
+    for rec in state.values():
+        if not isinstance(rec, dict) or not rec.get("fit"):
+            continue
+        key = _job_key(rec.get("title"), rec.get("company"))
+        if not all(key) or any(w in key[0] for w in _HIDDEN_COMPANY):
+            continue
+        if rec["fit"] in ("fit", "stretch"):
+            suited.add(key)              # подходила хоть раз — открываем всегда
+        elif (rec["fit"] == "mismatch" and (rec.get("fit_checked") or "") >= cutoff
+              and (fit_rev is None or rec.get("fit_rev") == fit_rev)):
+            misses[key] = misses.get(key, 0) + 1
+    return {k for k, n in misses.items() if n >= REPEAT_MISMATCH_MIN and k not in suited}
+
+
+def is_rejected_repeat(job: dict, repeats: set) -> bool:
+    return _job_key(job.get("title"), job.get("company")) in repeats
+
+
 def get_closed_urls() -> set:
     """Контакты, снятые с очереди вручную.
 

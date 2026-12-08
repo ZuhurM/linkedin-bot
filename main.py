@@ -50,7 +50,8 @@ from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_pending_connect_urls, get_pending_connect_records,
                     get_connects_last_week, print_summary, get_final_failure_urls,
                     get_unconfirmed_connect_records, get_delivered_letters, get_replies,
-                    load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit)
+                    load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit,
+                    rejected_repeats, is_rejected_repeat)
 
 
 def job_status(page, job_url: str, title: str, company: str,
@@ -626,9 +627,12 @@ def select_jobs(all_jobs: list) -> list:
               f"(например: {below[0]['title'][:44]})")
 
     jobs_state = load_jobs_state()
+    repeats = rejected_repeats(jobs_state, FIT_RULES_REV)
     skipped, fresh_jobs = {}, []
     for j in jobs:
         why = skip_job_reason(j["url"], jobs_state, FIT_RULES_REV)
+        if not why and is_rejected_repeat(j, repeats):
+            why = "повтор вакансии, где опыта не хватало"
         if why:
             skipped[why] = skipped.get(why, 0) + 1
         else:
