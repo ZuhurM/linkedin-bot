@@ -522,7 +522,7 @@ def skip_job_reason(url: str, state: dict, fit_rev=None) -> str:
 REPEAT_MISMATCH_MIN = 2
 REPEAT_MISMATCH_DAYS = 90
 # Скрытый работодатель: под «Confidential» — разные компании
-_HIDDEN_COMPANY = ("confidential", "undisclosed", "stealth", "anonymous")
+_HIDDEN_COMPANY = ("confiden", "undisclos", "anonym", "stealth", "vertraulich", "riservat")
 
 
 def _job_key(title: str, company: str) -> tuple:
@@ -539,7 +539,7 @@ def rejected_repeats(state: dict, fit_rev=None) -> set:
         if not isinstance(rec, dict) or not rec.get("fit"):
             continue
         key = _job_key(rec.get("title"), rec.get("company"))
-        if not all(key) or any(w in key[0] for w in _HIDDEN_COMPANY):
+        if not all(key) or any(w.startswith(_HIDDEN_COMPANY) for w in key[0].split()):
             continue
         if rec["fit"] in ("fit", "stretch"):
             suited.add(key)              # подходила хоть раз — открываем всегда

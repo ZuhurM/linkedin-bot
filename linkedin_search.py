@@ -837,7 +837,11 @@ _CARD_SKIP = ("past", "summary", "certifications", "skills")
 # Заглушки вместо названия: работодатель скрыт. 11.11 вакансия «Confidential»
 # дала ключ «confidential» — под него подходит любой, кто скрыл своего
 # работодателя, и приглашения ушли людям, не связанным с вакансией.
-_COMPANY_PLACEHOLDERS = {"confidential", "undisclosed", "stealth", "anonymous"}
+# Сверяем по началу слова: 08.12 «Confidentiel» (по-французски) прошёл
+# мимо списка, и бот нашёл «сотрудников» среди тех, кто тоже скрыл
+# работодателя. Ловит и confidencial, confidenziale, anonyme.
+_COMPANY_PLACEHOLDERS = ("confiden", "undisclos", "anonym", "stealth",
+                         "vertraulich", "riservat")
 
 # Связки, на которых ключ компании не кончается (см. _company_key)
 _KEY_LINKS = {"of", "and", "&", "al", "el", "for", "de", "the", "bin"}
@@ -875,7 +879,7 @@ def _company_key(company: str) -> str:
     Если после связки слова нет, ключа нет.
     """
     all_words = re.findall(r"[\w&.-]+", (company or "").lower())
-    if any(w in _COMPANY_PLACEHOLDERS for w in all_words):
+    if any(w.startswith(_COMPANY_PLACEHOLDERS) for w in all_words):
         return ""
     words = _company_words(company)
     # Те же слова, но с хвостом: в «University of Dubai» хвост «dubai»

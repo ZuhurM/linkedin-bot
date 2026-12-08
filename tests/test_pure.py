@@ -345,16 +345,21 @@ class CompanyCheck(unittest.TestCase):
         for junk in ("UAE", "Abu Dhabi", "Hybrid", "Dubai, UAE"):
             self.assertEqual(lsr._company_key(junk), "", junk)
         # 11.11: скрытый работодатель — «confidential» есть у кого угодно
+        # 08.12: «Confidentiel» по-французски прошёл мимо списка
         for hidden in ("Confidential", "Confidential Company", "Stealth Startup",
-                       "Undisclosed", "Anonymous Client"):
+                       "Undisclosed", "Anonymous Client", "Confidentiel",
+                       "Confidencial", "Société Anonyme Confidentielle", "Client Confidentiel"):
             self.assertEqual(lsr._company_key(hidden), "", hidden)
 
     def test_no_people_search_without_a_company(self):
         page = mock.Mock()
         with mock.patch("sys.stdout", new=__import__("io").StringIO()):
-            self.assertEqual(lsr.find_company_contacts(page, {"company": "UAE",
-                                                              "title": "Project Manager"}), [])
+            for company in ("UAE", "Confidentiel"):
+                self.assertEqual(lsr.find_company_contacts(page, {"company": company,
+                                                                  "title": "Project Manager"}), [])
         page.goto.assert_not_called()
+        # 08.12: карточка со скрытым работодателем — не сотрудник «Confidentiel»
+        self.assertFalse(lsr._works_at({"raw": "M\nBusiness Analyst at Confidentiel"}, "Confidentiel"))
 
     def test_works_at(self):
         self.assertTrue(lsr._works_at({"raw": "K\nTalent Partner at talabat\nDubai"}, "talabat"))
@@ -863,13 +868,15 @@ class LogAndState(unittest.TestCase):
             "r1": miss("Project Manager", "Rev Co", rev=1), "r2": miss("Project Manager", "Rev Co", rev=1),
             # за «Confidential» — разные компании
             "c1": miss("Project Manager", "Confidential"), "c2": miss("Project Manager", "Confidential"),
+            "f1": miss("Project Manager", "Confidentiel"), "f2": miss("Project Manager", "Confidentiel"),
         }
         rep = logger.rejected_repeats(st, fit_rev=2)
         job = lambda t, c: {"url": "https://x/jobs/view/99/", "title": t, "company": c}
         self.assertTrue(logger.is_rejected_repeat(job("Business Analyst", "RapidData"), rep))
         for t, c in (("Senior Project Manager", "Halian"), ("Business Analyst", "Synechron"),
                      ("Project Manager", "Old Co"), ("Project Manager", "Rev Co"),
-                     ("Project Manager", "Confidential"), ("Senior Business Analyst", "RapidData"),
+                     ("Project Manager", "Confidential"), ("Project Manager", "Confidentiel"),
+                     ("Senior Business Analyst", "RapidData"),
                      ("Business Analyst", "Other")):
             self.assertFalse(logger.is_rejected_repeat(job(t, c), rep), (t, c))
 
