@@ -948,6 +948,31 @@ def _introduces_employer(before: str) -> bool:
     return before.endswith("@") or bool(re.search(r"(?<![\w])(?:at|في)$", before))
 
 
+# Город в конце названия («Cleveland Clinic Abu Dhabi», «Department of Energy
+# Abu Dhabi») срезается как место и из ключа пропадает. Тогда ключ общий —
+# «cleveland clinic», «department of energy», «new york» — и под него подходит
+# сотрудник одноимённой организации в другой стране (12.12 для Department of
+# Energy Abu Dhabi нашёлся «коллега» неизвестно откуда). Поэтому для таких
+# компаний карточка человека должна быть из ОАЭ.
+_GEO_TAIL_WORDS = {"abu", "dhabi", "dubai", "sharjah", "ajman", "uae"}
+
+
+def _geo_tail(company: str) -> str:
+    """Город или «uae» в конце названия компании; пусто, если его нет."""
+    name = _COMPANY_CUT.split((company or "").lower(), 1)[0]
+    full = re.findall(r"[\w&.-]+", name)
+    i = len(full)
+    while i > 0 and (full[i - 1] in _COMPANY_STOPWORDS or not re.search(r"\w", full[i - 1])):
+        i -= 1
+    return " ".join(w for w in full[i:] if w in _GEO_TAIL_WORDS)
+
+
+def _card_in_uae(person: dict, geo: str) -> bool:
+    raw = (person.get("raw") or "").lower()
+    return (geo in raw or "united arab emirates" in raw
+            or bool(re.search(r"(?<![\w])uae(?![\w])", raw)))
+
+
 def _works_at(person: dict, company: str) -> bool:
     """Упоминает ли карточка человека компанию как ТЕКУЩЕЕ место.
 
@@ -962,6 +987,9 @@ def _works_at(person: dict, company: str) -> bool:
     и «united» совпадали с «United Arab Emirates» у любого жителя ОАЭ.
     """
     if not _company_key(company):
+        return False
+    geo = _geo_tail(company)
+    if geo and not _card_in_uae(person, geo):
         return False
     name = (person.get("name") or "").strip().lower()
     lines = [l.strip().lower() for l in (person.get("raw") or "").split("\n")]

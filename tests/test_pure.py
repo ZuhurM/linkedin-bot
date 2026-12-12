@@ -373,6 +373,29 @@ class CompanyCheck(unittest.TestCase):
         self.assertTrue(lsr._works_at({"raw": "S\nRecruiter at University of Wollongong in Dubai"}, uow))
         self.assertTrue(lsr._works_at({"raw": "M\nAnalyst at Majid Al Futtaim"}, "Majid Al Futtaim"))
 
+    def test_works_at_same_name_other_country(self):
+        # 12.12: город в конце названия не должен пропадать из проверки
+        cases = [
+            ("Cleveland Clinic Abu Dhabi", "Nurse at Cleveland Clinic\nCleveland, Ohio, United States", False),
+            ("Cleveland Clinic Abu Dhabi", "Physician at Cleveland Clinic Abu Dhabi\nAbu Dhabi, United Arab Emirates", True),
+            ("Department of Energy Abu Dhabi", "Project Manager at Department of Energy\nWashington, District of Columbia, United States", False),
+            ("Department of Energy Abu Dhabi", "Project Manager at Department of Energy\nAbu Dhabi Emirate, United Arab Emirates", True),
+            ("American University of Sharjah", "Lecturer at American University of Sharjah\nSharjah Emirate, United Arab Emirates", True),
+            ("American University of Sharjah", "Professor at American University\nWashington, United States", False),
+            ("New York University Abu Dhabi", "Analyst at New York University Abu Dhabi\nDubai, United Arab Emirates", True),
+            ("New York University Abu Dhabi", "Analyst at New York Life\nNew York, United States", False),
+            ("Staff Connect UAE", "Recruiter at Staff Connect\nDubai, United Arab Emirates", True),
+            ("Staff Connect UAE", "Recruiter at Staff Connect\nLondon, United Kingdom", False),
+        ]
+        for company, raw, expected in cases:
+            self.assertEqual(lsr._works_at({"name": "X Y", "raw": "X Y\n" + raw}, company),
+                             expected, (company, raw))
+        # компании без города в конце не затронуты
+        self.assertEqual(lsr._geo_tail("Cleveland Clinic Abu Dhabi"), "abu dhabi")
+        self.assertEqual(lsr._geo_tail("First Abu Dhabi Bank (FAB)"), "")
+        self.assertEqual(lsr._geo_tail("talabat"), "")
+        self.assertEqual(lsr._geo_tail("LanceSoft Middle East"), "")
+
     def card(self, name, *lines):
         return {"name": name, "raw": "\n\n".join((name,) + lines)}
 
