@@ -341,13 +341,15 @@ class JobSelection(MainFlow):
             job(6, "IT Project Manager"),
             job(7, "Senior Business Analyst"),                    # уже отработана
             job(8, "Senior Business Analyst"),
+            job(9, "Senior SAP Business Analyst"),                # платформа в названии
+            job(10, "Services Program Analyst, Dubai, 2027"),     # набор на будущий год
         ]
         logger.mark_job("https://www.linkedin.com/jobs/view/7/", "done")
         with mock.patch.object(main, "score_job_relevance", lambda jobs, *_: jobs), \
              mock.patch.object(main, "EXCLUDE_REMOTE_JOBS", True), \
              contextlib.redirect_stdout(io.StringIO()):
             got = main.select_jobs(found)
-        # направления чередуются: BA, PM, BA
+        # направления чередуются: BA, PM, BA; 9 и 10 отсеяны по названию
         self.assertEqual([j["url"].rstrip("/").rsplit("/", 1)[1] for j in got], ["1", "6", "8"])
         self.assertEqual([j["direction"] for j in got], ["ba", "pm", "ba"])
 

@@ -23,7 +23,7 @@ import linkedin_sender as ls                    # noqa: E402
 import linkedin_search as lsr                   # noqa: E402
 from message_gen import clean_full_name, first_name_of   # noqa: E402
 from config import (matches_direction, is_peer_level, matches_peer_profile,   # noqa: E402
-                    is_below_level)
+                    is_below_level, is_title_mismatch)
 
 
 class _FrameStub:
@@ -603,6 +603,23 @@ class Direction(unittest.TestCase):
         for title in ("Business Analyst - International Markets", "Internal Audit Analyst",
                       "Senior Business Analyst", "Business Analyst"):
             self.assertFalse(is_below_level(title), title)
+
+    def test_title_mismatch(self):
+        # 11.12: эти названия бот открывал и отклонял — теперь отсев до открытия
+        for title in ("Senior SAP Business Analyst", "D365 Project Manager",
+                      "Services Program Analyst, Dubai, 2027", "Business Analyst Oracle ERP",
+                      "Murex Front Office & Commodity BA", "Salesforce Project Manager",
+                      "Business Analyst (Endur)- Senior Associate", "SAP S/4HANA Project Manager",
+                      "Project Manager - Dynamics 365 F&O", "Power Platform Business Analyst",
+                      "2027, Business Analyst, Strategy & Transformation"):
+            self.assertTrue(is_title_mismatch(title), title)
+        # инструменты кандидата, обычные названия и похожие слова не отсеиваем
+        for title in ("Business Analyst", "Senior Project Manager", "CRM Business Analyst",
+                      "Business Analyst - Power BI", "Tableau Analyst", "Product Manager - Jira",
+                      "Market Dynamics Analyst", "Vision 2030 Project Manager",
+                      "Business Analyst, Publicis Sapient", "Project Manager 2026",
+                      "Strategy Analyst - Sapphire Program", ""):
+            self.assertFalse(is_title_mismatch(title), title)
 
     def test_blocked_company(self):
         from config import is_blocked_company

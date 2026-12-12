@@ -295,6 +295,27 @@ def is_below_level(title: str) -> bool:
     return bool(re.search(BELOW_LEVEL_PATTERN, (title or "").lower()))
 
 
+# Название выдаёт, что вакансия не подойдёт, ещё до открытия страницы:
+# платформа, на которой нужен опыт (SAP, Oracle, Salesforce, Murex, Endur…),
+# или набор на будущий год (выпускные программы вроде «Services Program
+# Analyst, Dubai, 2027»). По памяти бота на 11.12 такие названия встретились
+# у 38 вакансий, и все 38 признаны неподходящими. Инструменты, которыми
+# владеет кандидат (SQL, Power BI, Tableau, Jira, CRM), сюда не входят.
+TITLE_MISMATCH_PATTERN = (
+    r"\b(sap|oracle|d365|dynamics\s*(?:365|ax|nav|crm)|salesforce|servicenow|workday|"
+    r"netsuite|successfactors|peoplesoft|power\s*platform|odoo|guidewire|temenos|"
+    r"finacle|flexcube|murex|calypso|endur|pega|appian|mulesoft|ariba|coupa|"
+    r"epicor|navision|s/?4\s*hana)\b"
+    r"|\b202[78]\b"
+)
+
+
+def is_title_mismatch(title: str) -> bool:
+    """True, если по одному названию видно: вакансия не подойдёт."""
+    import re
+    return bool(re.search(TITLE_MISMATCH_PATTERN, (title or "").lower()))
+
+
 # Явный айтишный маркер в названии. Отменяет отсев по компании: у ADNOC и
 # подобных есть свои IT-подразделения, и «Digital Project Manager» там —
 # нормальная вакансия.

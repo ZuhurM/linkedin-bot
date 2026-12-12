@@ -15,7 +15,7 @@ import config as _cfg
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
                     MAX_CONNECTS_PER_WEEK, matches_direction, is_below_level,
-                    DIRECTIONS, direction_of, is_blocked_company)
+                    is_title_mismatch, DIRECTIONS, direction_of, is_blocked_company)
 
 # Настройки, появившиеся позже config.py у пользователя, — со значением по
 # умолчанию, чтобы старый конфиг не ломал запуск.
@@ -625,6 +625,13 @@ def select_jobs(all_jobs: list) -> list:
     if below:
         print(f"⏭  Отсеяно ниже уровня (junior, стажировки): {len(below)} "
               f"(например: {below[0]['title'][:44]})")
+    # Платформа или набор на будущий год в названии: страницу открывать
+    # незачем, такие вакансии всегда оказывались неподходящими.
+    blind = [j for j in jobs if is_title_mismatch(j["title"])]
+    jobs = [j for j in jobs if not is_title_mismatch(j["title"])]
+    if blind:
+        print(f"⏭  Отсеяно по названию (платформа или набор на 2027): {len(blind)} "
+              f"(например: {blind[0]['title'][:44]})")
 
     jobs_state = load_jobs_state()
     repeats = rejected_repeats(jobs_state, FIT_RULES_REV)
