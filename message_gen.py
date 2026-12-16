@@ -2,9 +2,8 @@ import re
 
 import anthropic
 import config as _cfg
-from config import (
-    ANTHROPIC_API_KEY, MY_NAME, MY_ROLE, MY_PITCH, MY_LINKEDIN_URL,
-)
+import keychain
+from config import MY_NAME, MY_ROLE, MY_PITCH, MY_LINKEDIN_URL
 
 # Подпись в письмах латиницей; если в config.py её нет — берём MY_NAME.
 MY_SIGNATURE = getattr(_cfg, "MY_SIGNATURE", None) or MY_NAME
@@ -12,7 +11,10 @@ MY_SIGNATURE = getattr(_cfg, "MY_SIGNATURE", None) or MY_NAME
 # Таймаут обязателен: у SDK по умолчанию 10 минут на запрос, и при зависании
 # API бот молча стоял бы всё это время. Две повторные попытки — на сетевые
 # сбои; дальше сработает шаблон.
-client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=60.0, max_retries=2)
+# Ключ — из Связки ключей; значение из config.py запасное, для машины без неё.
+client = anthropic.Anthropic(
+    api_key=keychain.anthropic_api_key() or getattr(_cfg, "ANTHROPIC_API_KEY", ""),
+    timeout=60.0, max_retries=2)
 
 # Для текстов берём модель посильнее, чем для ранжирования: объём крошечный
 # (единицы сообщений в день), а качество формулировок влияет на отклик.
@@ -56,6 +58,11 @@ def check_model():
     Бросает ModelUnavailable, если доступа нет: тогда прогон не начинается
     вовсе и LinkedIn не открывается. Временный сбой прогон не отменяет.
     """
+    # Без ключа SDK бросает не ошибку доступа, и она сошла бы за временный
+    # сбой: прогон начался бы без проверки вакансий, с письмами по шаблону.
+    if not client.api_key:
+        raise ModelUnavailable("нет ключа Anthropic: ни в Связке ключей "
+                               f"({keychain.SERVICE}), ни в config.py")
     try:
         client.messages.create(model=RANKING_MODEL, max_tokens=1,
                                messages=[{"role": "user", "content": "ping"}])

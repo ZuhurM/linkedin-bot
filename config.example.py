@@ -2,10 +2,10 @@
 #  НАСТРОЙКИ БОТА
 # ============================================================
 
-ANTHROPIC_API_KEY = "sk-ant-api03-ВАШ_КЛЮЧ"
+ANTHROPIC_API_KEY = ""  # ключ — в Связке ключей macOS, см. keychain.py
 
 LINKEDIN_EMAIL = "your@email.com"
-LINKEDIN_PASSWORD = "ВАШ_ПАРОЛЬ"
+# Пароль боту не нужен: входишь сам в открывшемся браузере, дальше работают cookies.
 
 MY_NAME = "Зухур"
 
@@ -450,7 +450,8 @@ WORK_HOURS_END       = 23   # окно запуска 9:00–23:00 по часа
 
 # --- Файлы ---
 LOG_FILE      = "log.csv"
-COOKIES_FILE  = "linkedin_cookies.json"
+import os
+COOKIES_FILE  = os.path.expanduser("~/.linkedin-bot/linkedin_cookies.json")
 
 # --- Резюме ---
 # Путь к PDF по умолчанию; у каждого направления свой файл (DIRECTIONS).

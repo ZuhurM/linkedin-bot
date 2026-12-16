@@ -55,7 +55,13 @@ class MainFlow(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self._cwd = os.getcwd()
-        os.chdir(self.dir)                  # замок, runs/, cookies — сюда
+        os.chdir(self.dir)                  # замок, runs/ — сюда
+        # настоящие cookies лежат в домашней папке: тесты их не читают и не пишут
+        cookies = os.path.join(self.dir, "linkedin_cookies.json")
+        for module in (main, sys.modules["linkedin_search"]):
+            patcher = mock.patch.object(module, "COOKIES_FILE", cookies)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self._saved = (sys.stdout, sys.stderr, logger.LOG_FILE, logger.JOBS_STATE_FILE)
         logger.LOG_FILE = os.path.join(self.dir, "log.csv")
         logger.JOBS_STATE_FILE = os.path.join(self.dir, "jobs_state.json")

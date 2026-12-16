@@ -4,7 +4,7 @@ import time, random, json
 from pathlib import Path
 from playwright.sync_api import (sync_playwright, TimeoutError as PlaywrightTimeout,
                                  Error as PlaywrightError)
-from config import (LINKEDIN_EMAIL, LINKEDIN_PASSWORD, COOKIES_FILE, SEARCH_QUERIES,
+from config import (LINKEDIN_EMAIL, COOKIES_FILE, SEARCH_QUERIES,
                     SEARCH_LOCATIONS, is_peer_level, matches_peer_profile)
 import config as _cfg
 from message_gen import clean_full_name
@@ -36,8 +36,12 @@ def human_delay(min_s=1.5, max_s=4.0):
 def save_cookies(context):
     # Через временный файл: запись с обнулением, прерванная посреди,
     # оставила бы битый JSON, и следующий запуск падал бы ещё до входа.
-    tmp = Path(COOKIES_FILE + ".tmp")
-    tmp.write_text(json.dumps(context.cookies()))
+    # По cookies можно зайти в аккаунт без пароля — читает только владелец.
+    Path(COOKIES_FILE).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = COOKIES_FILE + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        os.chmod(tmp, 0o600)
+        f.write(json.dumps(context.cookies()))
     os.replace(tmp, COOKIES_FILE)
     print("🍪 Cookies сохранены")
 
@@ -58,38 +62,34 @@ def login(page, context):
     print("🔐 Открываю LinkedIn...")
     page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded")
     human_delay(2, 3)
-    try:
-        page.fill("#username", LINKEDIN_EMAIL)
-        human_delay(0.5, 1.5)
-        page.fill("#password", LINKEDIN_PASSWORD)
-        human_delay(0.5, 1.0)
-        page.click('[type="submit"]')
-        human_delay(4, 6)
-    except Exception:
-        pass
 
-    # Пароль прошёл без капчи — человек не нужен, едем дальше. Если же
-    # LinkedIn показал проверку (код двухфакторной защиты, капча), со
-    # страницы не уходим: is_logged_in открывает ленту, и проверка была бы
-    # брошена — пришлось бы входить заново и ждать второй код.
+    # Сессия жива — LinkedIn сам уводит со страницы входа, человек не нужен.
+    # Иначе входит человек: пароля бот не знает и не хранит. Со страницы
+    # входа до ENTER не уходим: is_logged_in открывает ленту, и начатый вход
+    # (код двухфакторной защиты, капча) был бы брошен.
     if not _on_session_wall(page) and is_logged_in(page):
         save_cookies(context)
         return
 
-    # Нужна капча или верификация. Без терминала (запуск в фоне) спросить
+    # Без терминала (запуск в фоне) спросить
     # некого: раньше input() падал с EOFError посреди прогона. Говорим,
     # что делать, и выходим.
     import sys
     if not sys.stdin.isatty():
-        print("\n🛑 LinkedIn требует капчу/верификацию, а терминала нет.")
-        print("   Запусти один раз вручную: python -u main.py — пройди проверку, "
-              "cookies сохранятся, дальше фон снова заработает.")
+        print("\n🛑 LinkedIn требует вход, а терминала нет.")
+        print("   Запусти один раз вручную: python -u main.py — войди в открывшемся "
+              "браузере, cookies сохранятся, дальше фон снова заработает.")
         raise SystemExit(2)
+
+    try:
+        page.fill("#username", LINKEDIN_EMAIL)   # почта — не секрет
+    except Exception:
+        pass
 
     print("\n" + "="*55)
     print("👆 ДЕЙСТВИЕ ТРЕБУЕТСЯ:")
     print("   1. Посмотри на открытый браузер Chrome")
-    print("   2. Если LinkedIn просит код подтверждения, капчу или пароль — введи")
+    print("   2. Введи пароль от LinkedIn, а если попросят — код подтверждения или капчу")
     print("   3. Убедись что видишь LinkedIn Feed (ленту)")
     print("   4. Вернись в Terminal и нажми ENTER")
     print("="*55)

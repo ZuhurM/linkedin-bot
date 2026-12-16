@@ -1060,21 +1060,21 @@ class JobSearchPaging(unittest.TestCase):
 
 
 class SignIn(unittest.TestCase):
-    """Вход с проверкой: код двухфакторной защиты вводит человек (16.11)."""
+    """Входит человек: пароля у бота нет. Живая сессия человека не требует."""
 
     FEED = "https://www.linkedin.com/feed/"
-    CODE = "https://www.linkedin.com/checkpoint/challenge/AgFxyz"
+    LOGIN = "https://www.linkedin.com/login"
 
-    def sign_in(self, after_submit, tty, feed_opens=True):
-        """after_submit — где оказался браузер после отправки пароля."""
+    def sign_in(self, tty, session_alive=False, feed_opens=True):
         page, context = mock.Mock(), mock.Mock()
-        page.url = "https://www.linkedin.com/login"
-        page.click.side_effect = lambda *_: setattr(page, "url", after_submit)
+        page.url = "about:blank"
         opened = []
 
         def goto(url, **_):
             opened.append(url)
-            if url == self.FEED:
+            if url == self.LOGIN:
+                page.url = self.FEED if session_alive else self.LOGIN
+            elif url == self.FEED:
                 page.url = self.FEED if feed_opens else "https://www.linkedin.com/uas/login"
         page.goto.side_effect = goto
         saved, out = mock.Mock(), __import__("io").StringIO()
@@ -1082,7 +1082,6 @@ class SignIn(unittest.TestCase):
         stdin.isatty.return_value = tty
         code = None
         with mock.patch.object(lsr, "LINKEDIN_EMAIL", "someone@example.test"), \
-             mock.patch.object(lsr, "LINKEDIN_PASSWORD", "not-a-real-one"), \
              mock.patch.object(lsr, "save_cookies", saved), \
              mock.patch.object(lsr, "human_delay"), \
              mock.patch("builtins.input", return_value=""), \
@@ -1093,28 +1092,76 @@ class SignIn(unittest.TestCase):
             except SystemExit as e:
                 code = e.code
         return {"feed_loads": opened.count(self.FEED), "saved": saved.call_count,
-                "exit": code, "out": out.getvalue()}
+                "exit": code, "out": out.getvalue(), "page": page}
 
-    def test_password_alone_is_enough_when_no_check(self):
-        r = self.sign_in(self.FEED, tty=False)
+    def test_live_session_needs_no_human(self):
+        r = self.sign_in(tty=False, session_alive=True)
         self.assertEqual((r["saved"], r["exit"]), (1, None))
         self.assertNotIn("ДЕЙСТВИЕ", r["out"])
 
-    def test_code_page_is_not_abandoned(self):
-        # раньше бот сразу открывал ленту и бросал страницу с кодом
-        r = self.sign_in(self.CODE, tty=True)
+    def test_bot_types_no_password(self):
+        r = self.sign_in(tty=True)
+        filled = [c.args[0] for c in r["page"].fill.call_args_list]
+        self.assertEqual(filled, ["#username"])
+        r["page"].click.assert_not_called()
+
+    def test_login_page_is_not_abandoned(self):
+        # до ENTER никуда не уходим: там может идти ввод кода
+        r = self.sign_in(tty=True)
         self.assertIn("ДЕЙСТВИЕ", r["out"])
         self.assertEqual(r["feed_loads"], 1)          # только проверка после ENTER
         self.assertEqual((r["saved"], r["exit"]), (1, None))
 
-    def test_code_page_without_terminal_stops(self):
-        r = self.sign_in(self.CODE, tty=False)
+    def test_without_terminal_stops(self):
+        r = self.sign_in(tty=False)
         self.assertEqual((r["saved"], r["exit"], r["feed_loads"]), (0, 2, 0))
 
     def test_enter_without_feed_saves_nothing(self):
-        r = self.sign_in(self.CODE, tty=True, feed_opens=False)
+        r = self.sign_in(tty=True, feed_opens=False)
         self.assertEqual((r["saved"], r["exit"]), (0, 2))
         self.assertIn("Вход не подтверждён", r["out"])
+
+
+class Secrets(unittest.TestCase):
+    def test_key_comes_from_keychain(self):
+        import keychain
+        ok = mock.Mock(returncode=0, stdout="sk-ant-test\n")
+        with mock.patch("subprocess.run", return_value=ok) as run:
+            self.assertEqual(keychain.anthropic_api_key(), "sk-ant-test")
+        self.assertIn(keychain.SERVICE, run.call_args.args[0])
+
+    def test_no_entry_or_no_keychain_is_empty(self):
+        import keychain
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=44, stdout="")):
+            self.assertEqual(keychain.anthropic_api_key(), "")
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertEqual(keychain.anthropic_api_key(), "")
+
+    def test_missing_key_stops_the_run(self):
+        import message_gen
+        client = mock.Mock(api_key="")
+        with mock.patch.object(message_gen, "client", client):
+            with self.assertRaises(message_gen.ModelUnavailable):
+                message_gen.check_model()
+        client.messages.create.assert_not_called()
+
+    def test_cookies_are_private(self):
+        import json as _json
+        d = tempfile.mkdtemp()
+        try:
+            path = os.path.join(d, "private", "cookies.json")
+            ctx = mock.Mock()
+            ctx.cookies.return_value = [{"name": "x", "value": "y"}]
+            with mock.patch.object(lsr, "COOKIES_FILE", path), \
+                 mock.patch("sys.stdout", new=__import__("io").StringIO()):
+                lsr.save_cookies(ctx)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(os.path.dirname(path)).st_mode & 0o777, 0o700)
+            with open(path) as f:
+                self.assertEqual(_json.load(f), [{"name": "x", "value": "y"}])
+            self.assertFalse(os.path.exists(path + ".tmp"))
+        finally:
+            shutil.rmtree(d)
 
 
 class PeopleSearchCount(unittest.TestCase):
