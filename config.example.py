@@ -7,11 +7,15 @@ ANTHROPIC_API_KEY = ""  # ключ — в Связке ключей macOS, см.
 LINKEDIN_EMAIL = "your@email.com"
 # Пароль боту не нужен: входишь сам в открывшемся браузере, дальше работают cookies.
 
-MY_NAME = "Зухур"
+MY_NAME = "Alex Example"
 
 # Единственный источник фактов о кандидате для генератора сообщений.
 # Модели прямо запрещено выходить за пределы этого блока, поэтому чем
 # конкретнее здесь, тем предметнее получаются письма. Взято из резюме.
+#
+# Ниже — вымышленный пример той же структуры (SKILLS / EXPERIENCE /
+# EDUCATION / OTHER), а не настоящий питч: свой пиши по образцу, но с
+# реальными фактами и цифрами из своего резюме.
 MY_PITCH_BA = """
 Business Analyst with 5+ years in IT, e-commerce and fintech. Turns ambiguous
 business problems into structured requirements and delivered process changes:
@@ -28,48 +32,38 @@ CORE SKILLS
   sprint planning, acceptance of delivered changes). Jira, Confluence, Miro,
   Notion.
 - Data & BI, used to support the analysis rather than as the main job: SQL,
-  Power BI, DataLens, Tableau, Grafana, Power Query, advanced Excel; cohort,
-  funnel and unit-economics analysis; P&L, revenue / GMV / SLA.
+  Power BI, Tableau, advanced Excel; cohort, funnel and unit-economics analysis;
+  P&L, revenue / GMV / SLA.
 - No experience with API/integration work (REST, JSON, Postman) or data
   modelling — never claim it.
 
 EXPERIENCE
-- Sber (financial services, 111M clients), 2023 - present. Business Analyst /
-  Division Manager, premium client segment. Analysed the premium client channel
-  and found growth levers contributing to ~13.5% annual revenue increase.
-  Gathered requirements, wrote the specification and tested the delivered
+- Example Corp (financial services, 10M clients), 2023 - present. Business
+  Analyst, premium client segment. Analysed the premium client channel and
+  found growth levers contributing to ~13% annual revenue increase. Gathered
+  requirements, wrote the specification and tested the delivered
   recommendation logic in the CRM for personal managers, increasing revenue by
-  19%. Standardised the regular-proposals process for Product Owners (~30% QoQ
-  NPV growth). Built a unified backlog and requirements management system,
-  raising team launch throughput by 27%. Designed a customer psychographic
-  profiling methodology (PVI) and documented the data requirements for it,
-  including an audit of 428 client-level fields consolidated into ~48 features.
-  Built an error-monitoring dashboard in Grafana for release tracking.
-- Yandex.Market (e-commerce, 18M clients), 2023. Business Analyst / Process
-  Optimization Manager across commerce, logistics and marketing. Analysed the
-  return cycle end to end, defined the new target process chain and handed it to
-  the delivery team as requirements, improving logistics SLA by 50%. Diagnosed a
-  dead-stock issue and specified DataLens reporting for it, contributing to a
-  20% GMV increase.
-- OZON (e-commerce, 58M clients), 2021 - 2023. Business Analyst / Process
-  Optimization Manager, commercial department. Gathered requirements and
-  documented the target parallel-import process, launched it with $10M turnover
-  in 2022. Analysed the return cycle, found the bottleneck and specified the
-  process change, cutting GMV losses by 35%. Collected reporting requirements
-  from category managers and specified the automation that replaced manual work
-  (4 hours -> 2 minutes per report). Built a Power BI analytics system for the
-  commercial department, increasing GMV by 18% in the first quarter.
+  15%. Built a unified backlog and requirements management system, raising
+  team launch throughput by 20%.
+- Example Market (e-commerce, 10M clients), 2023. Business Analyst across
+  commerce, logistics and marketing. Analysed the return cycle end to end,
+  defined the new target process chain and handed it to the delivery team as
+  requirements, improving logistics SLA by 40%.
+- Example Retail (e-commerce, 20M clients), 2021 - 2023. Business Analyst,
+  commercial department. Gathered requirements and documented the target
+  process, launched it with measurable turnover. Collected reporting
+  requirements from category managers and specified the automation that
+  replaced manual work.
 
 EDUCATION
-- RSU Moscow: MSc (2020-2022) and BSc (2016-2020) in Computer Science and
-  Engineering. Yandex Practicum: Product Management for Experienced
-  Professionals (2024).
+- Example University: MSc (2020-2022) and BSc (2016-2020) in Computer Science
+  and Engineering.
 
 OTHER
-- English C1, Russian native, German A2.
+- English C1.
 - Looking for a Business Analyst role (also open to adjacent product/analytics
   roles) in fintech, e-commerce or marketplace businesses.
-- Open to relocation: UAE, UK, EU.
+- Open to relocation.
 """
 
 MY_PITCH_PM = """
@@ -87,50 +81,39 @@ CORE SKILLS
 - Requirements & analysis: requirements gathering and documentation (BRD/FRD,
   user stories, acceptance criteria), AS-IS / TO-BE process analysis, gap
   analysis, discovery, UAT and acceptance testing, CJM.
-- Data & BI, used to ground delivery decisions: SQL, Power BI, DataLens,
-  Tableau, Grafana, advanced Excel; cohort, funnel and unit-economics analysis;
-  P&L, revenue / GMV / SLA.
+- Data & BI, used to ground delivery decisions: SQL, Power BI, Tableau,
+  advanced Excel; cohort, funnel and unit-economics analysis; P&L, revenue /
+  GMV / SLA.
 - No PMP / PRINCE2 / Agile certification — never claim one. No experience with
   construction, engineering or oil & gas projects, none with API/integration
   work or data modelling, and does not model in BPMN — never claim any of it.
 
 EXPERIENCE
-- Sber (financial services, 111M clients), 2023 - present. Business Analyst /
-  Division Manager, premium client segment. Leads end-to-end delivery of process
-  initiatives and manages a team of direct reports (goal-setting, prioritisation,
-  performance reviews). Led requirements gathering and delivery of CRM
-  recommendation logic for personal managers, increasing revenue by 19%.
-  Directed analysis of the premium client channel (~13.5% annual revenue
-  increase). Led standardisation of the regular-proposals process (~30% QoQ NPV
-  growth). Owned design and rollout of a unified backlog and requirements
-  management system (+27% team launch throughput). Led a customer psychographic
-  profiling initiative (PVI) and a full audit of 428 client-level data fields
-  consolidated into ~48 features.
-- Yandex.Market (e-commerce, 18M clients), 2023. Led process-improvement
-  initiatives across commerce, logistics and marketing. Led an end-to-end review
-  of the return cycle and directed the rollout of the new target process,
-  improving logistics SLA by 50%. Led the dead-stock initiative from diagnosis
-  through delivery of the DataLens solution, contributing to a 20% GMV increase.
-- OZON (e-commerce, 58M clients), 2021 - 2023. Led commercial process-improvement
-  initiatives. Led the parallel-import initiative end to end, from requirements
-  through launch, supporting $10M turnover in 2022. Directed the return-cycle
-  review and the process change that cut GMV losses by 35%. Led automation of
-  category-manager reporting (4 hours -> 2 minutes per report). Directed the
-  build of a Power BI analytics system for the commercial department (+18% GMV
-  in the first quarter).
+- Example Corp (financial services, 10M clients), 2023 - present. Leads
+  end-to-end delivery of process initiatives and manages a team of direct
+  reports (goal-setting, prioritisation, performance reviews). Led
+  requirements gathering and delivery of CRM recommendation logic for
+  personal managers, increasing revenue by 15%.
+- Example Market (e-commerce, 10M clients), 2023. Led process-improvement
+  initiatives across commerce, logistics and marketing. Led an end-to-end
+  review of the return cycle and directed the rollout of the new target
+  process, improving logistics SLA by 40%.
+- Example Retail (e-commerce, 20M clients), 2021 - 2023. Led commercial
+  process-improvement initiatives. Led a delivery initiative end to end, from
+  requirements through launch. Directed automation of category-manager
+  reporting.
 
 EDUCATION
-- RSU Moscow: MSc (2020-2022) and BSc (2016-2020) in Computer Science and
-  Engineering. Yandex Practicum: Product Management for Experienced
-  Professionals (2024).
+- Example University: MSc (2020-2022) and BSc (2016-2020) in Computer Science
+  and Engineering.
 
 OTHER
-- English C1, Russian native, German A2.
+- English C1.
 - Looking for a Project Manager / delivery role in fintech, e-commerce or
-  marketplace businesses. Open to relocation: UAE, UK, EU.
+  marketplace businesses. Open to relocation.
 """
 
-MY_LINKEDIN_URL = "https://linkedin.com/in/zuhur-mirzomamadov/"
+MY_LINKEDIN_URL = "https://linkedin.com/in/example/"
 
 # --- Направления ---
 # У каждого направления своё резюме, свой питч и свой фильтр названий.
@@ -462,3 +445,10 @@ MY_SIGNATURE = "Zukhur"
 
 # Сколько неудач подряд считаем поломкой и останавливаем прогон.
 MAX_FAIL_STREAK = 5
+
+# --- Итоги прогона в Telegram ---
+# Создай бота через @BotFather (или возьми уже существующего), узнай chat_id
+# написав ему и открыв https://api.telegram.org/bot<TOKEN>/getUpdates.
+# Если не заполнить — итоги прогона просто не будут отправляться.
+TELEGRAM_BOT_TOKEN = ""
+TELEGRAM_CHAT_ID = ""

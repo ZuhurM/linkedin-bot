@@ -9,11 +9,13 @@ log.csv
 log.csv.bak
 jobs_state.json
 jobs_state.json.broken-*
+*.broken-*
 convos_state.json
 *.tmp
 bot.lock
 runs/
 dry_run_output.txt
+backups/
 
 # Окружение
 venv/
