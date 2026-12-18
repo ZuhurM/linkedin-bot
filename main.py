@@ -11,6 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+import telegram_notify
 import config as _cfg
 from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS,
                     MAX_DELAY_SECONDS, WORK_HOURS_START, WORK_HOURS_END, COOKIES_FILE,
@@ -20,6 +21,9 @@ from config import (MAX_MESSAGES_PER_DAY, MAX_ACTIONS_PER_RUN, MIN_DELAY_SECONDS
 # Настройки, появившиеся позже config.py у пользователя, — со значением по
 # умолчанию, чтобы старый конфиг не ломал запуск.
 MAX_FAIL_STREAK = getattr(_cfg, "MAX_FAIL_STREAK", 5)
+# Итог прогона в Telegram — необязательно; пустые значения просто его отключают.
+TELEGRAM_BOT_TOKEN = getattr(_cfg, "TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = getattr(_cfg, "TELEGRAM_CHAT_ID", "")
 EXCLUDE_REMOTE_JOBS = getattr(_cfg, "EXCLUDE_REMOTE_JOBS", False)
 # Потолки объёма за прогон (см. «Щадящий режим» в конфиге).
 MAX_JOBS_PER_RUN = getattr(_cfg, "MAX_JOBS_PER_RUN", 15)
@@ -132,7 +136,8 @@ def due_for_check(rec: dict, today: date) -> bool:
     return age % 7 == 0             # у каждого свой день недели — нагрузка ровная
 
 
-def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tuple:
+def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos,
+                       report: "RunReport" = None) -> tuple:
     """Пишет тем, кто ПРИНЯЛ наш запрос в контакты.
 
     Возвращает (доставлено писем, всего попыток): первое идёт в дневной
@@ -354,6 +359,11 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos) -> tu
             if result["success"]:
                 sent_urls.add(rec["url"])
                 print(f"      ✅ {result['reason']}")
+                if report is not None:
+                    report.sent.append({
+                        "name": rec["name"], "company": rec.get("company", "—"),
+                        "contact_type": rec.get("contact_type") or "referral",
+                        "action": "message"})
             else:
                 print(f"      ❌ {result['reason']}")
 
@@ -376,7 +386,7 @@ REPLY_REMINDER_DAYS = 7
 _CONTACT_WORD = {"recruiter": "рекрутер", "hr": "HR", "referral": "коллега"}
 
 
-def record_replies(known_convos) -> None:
+def record_replies(known_convos, report: "RunReport" = None) -> None:
     """Отмечает в журнале, кто ответил на письмо, и печатает, кто ждёт ответа.
 
     До 15.11 бот не знал, отвечают ли на его письма: из 113 писем разговор
@@ -443,6 +453,10 @@ def record_replies(known_convos) -> None:
         for rec, preview in replied:
             print(f"   • {label(rec)}")
             print(f"     «{preview[:160]}»")
+        if report is not None:
+            for rec, preview in replied:
+                report.replies.append({"name": person(rec), "company": rec["company"],
+                                       "preview": preview})
     if talked:
         print(f"\n💬 С этими людьми ты уже переписываешься сам ({len(talked)}), отметил как "
               f"разговор: " + ", ".join(person(rec) for rec, _ in talked))
@@ -666,6 +680,56 @@ def select_jobs(all_jobs: list) -> list:
     return ranked_jobs
 
 
+class RunReport:
+    """Что случилось за ОДИН прогон — для итога в Telegram.
+
+    Отдельно от log.csv и logger.print_summary(): те хранят всю историю и
+    статистику за всё время, а это — только события этого прогона, не
+    сохраняется и в log.csv не пишется. Не путать с итоговой строкой
+    "Итог: ..." самого Claude Code (см. CLAUDE.md про Telegram-уведомления
+    Claude) — это сообщение отправляет сам бот отдельным вызовом, у него
+    своя задача и правило: писать можно имена и компании, Claude Code эта
+    инструкция не касается.
+    """
+
+    def __init__(self):
+        self.sent = []      # [{"name", "company", "contact_type", "action"}]
+        self.replies = []   # [{"name", "company", "preview"}]
+        self.note = ""       # причина остановки прогона, если она была
+
+
+def _run_summary_text(report: "RunReport") -> str:
+    # _CONTACT_WORD (recruiter/hr/referral → по-русски) определён ниже, у
+    # record_replies — тот же подписи, что в её собственной сводке.
+    lines = [f"🤖 LinkedIn-бот — итог прогона {datetime.now():%d.%m %H:%M}"]
+    messages = [e for e in report.sent if e["action"] == "message"]
+    connects = [e for e in report.sent if e["action"] == "connect"]
+    lines.append(f"✉️ Писем: {len(messages)} | 🤝 Connect: {len(connects)}")
+    for e in report.sent:
+        tag = "✉️" if e["action"] == "message" else "🤝"
+        kind = _CONTACT_WORD.get(e["contact_type"], "")
+        lines.append(f"{tag} {e['name']} — {e['company']}" + (f" [{kind}]" if kind else ""))
+    if report.replies:
+        lines.append(f"\n💬 Новые ответы ({len(report.replies)}):")
+        for r in report.replies:
+            lines.append(f"• {r['name']} — {r['company']}: «{r['preview'][:200]}»")
+    if report.note:
+        lines.append(f"\n🛑 {report.note}")
+    if not report.sent and not report.replies and not report.note:
+        lines.append("Без новых обращений и ответов.")
+    return "\n".join(lines)
+
+
+def _send_run_summary(report: "RunReport") -> None:
+    """Печатает итог (он же попадёт в runs/<дата>.log — вывод дублируется,
+    см. _start_run_log) и отправляет его в Telegram, если настроен."""
+    text = _run_summary_text(report)
+    print(f"\n📨 {text}")
+    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+        if telegram_notify.send(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, text):
+            print("   ✅ Итог отправлен в Telegram")
+
+
 def main():
     print("=" * 55)
     print("  🤖 LinkedIn Outreach Bot")
@@ -690,6 +754,24 @@ def main():
     if messages_left <= 0:
         print(f"✋ Дневной лимит сообщений достигнут ({MAX_MESSAGES_PER_DAY}). Запусти завтра.")
         return
+    # С этого места что-то реально происходит: итог прогона (письма, connect,
+    # ответы, причина остановки) уходит в Telegram и дублируется в run-лог
+    # через _send_run_summary в finally — она сработает на любом выходе из
+    # функции ниже, включая return'ы и падение по SessionLost/ModelUnavailable.
+    report = RunReport()
+    try:
+        _run_messaging(report, messages_left)
+    except SessionLost as e:
+        report.note = f"Остановлен: LinkedIn потребовал вход или проверку ({str(e)[:150]})"
+        raise
+    except ModelUnavailable as e:
+        report.note = f"Остановлен: модель Claude недоступна ({str(e)[:150]})"
+        raise
+    finally:
+        _send_run_summary(report)
+
+
+def _run_messaging(report: "RunReport", messages_left: int) -> None:
     print(f"📨 Сообщений можно отправить: {messages_left} из {MAX_MESSAGES_PER_DAY}")
     print(f"🛡  Потолок обращений за прогон: {MAX_ACTIONS_PER_RUN}")
     print(f"🐢 Щадящий режим: вакансий до {MAX_JOBS_PER_RUN}, поисков людей до "
@@ -760,19 +842,21 @@ def main():
         if not known_convos.ok:
             print("\n🛑 Список переписок не собран — прогон остановлен.")
             print("   Отправлять письма вслепую нельзя: рискуем написать повторно.")
+            report.note = "Список переписок не собран — прогон остановлен без писем"
             _close(browser, context)
             return
 
         # Кто ответил на письма — по тому же списку, без единой страницы.
         # Учёт не должен ронять прогон: это статистика, а не защита.
         try:
-            record_replies(known_convos)
+            record_replies(known_convos, report=report)
         except Exception as e:
             print(f"   ⚠️ Ответы на письма не посчитаны: {str(e)[:90]}")
 
         # Сначала дожимаем тех, кто уже принял запрос: у них шанс на ответ
         # выше, чем у нового холодного контакта.
-        used, follow_up_tries = follow_up_accepted(page, messages_left, sent_urls, known_convos)
+        used, follow_up_tries = follow_up_accepted(page, messages_left, sent_urls, known_convos,
+                                                    report=report)
         messages_left -= used
         if messages_left <= 0:
             print("\n✅ Дневной лимит сообщений израсходован на дожим принявших.")
@@ -893,6 +977,8 @@ def main():
                 sent_urls.add(person["url"])
                 fail_streak = 0
                 print(f"   ✅ {result['reason']}")
+                report.sent.append({"name": person["name"], "company": job.get("company", "—"),
+                                    "contact_type": kind, "action": result["action"]})
             elif result.get("action") == "pending":
                 # Приглашение уже висит (отправлено вручную или раньше) —
                 # это не поломка, в серию неудач не идёт: пять таких подряд

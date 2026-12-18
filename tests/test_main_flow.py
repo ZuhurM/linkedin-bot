@@ -21,11 +21,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import logger                                        # noqa: E402
 import main                                          # noqa: E402
+import telegram_notify                                # noqa: E402
 from linkedin_sender import KnownConversations, PendingInvites   # noqa: E402
 from message_gen import ModelUnavailable                         # noqa: E402
 
 CONNECT = {"success": True, "action": "connect", "reason": "Connect-запрос отправлен"}
 PENDING = {"success": False, "action": "pending", "reason": "Connect-запрос уже висит (Pending)"}
+
+# Защита поверх того, что run_main() обнуляет TELEGRAM_BOT_TOKEN/CHAT_ID:
+# если config.py прогоняющего тесты содержит НАСТОЯЩИЙ токен (как у бота,
+# подключённого к реальному чату), один забытый патч не должен закончиться
+# тестовым мусором в чьём-то настоящем Telegram. На весь модуль блокируем
+# сам сетевой вызов — даже вызванный напрямую, в обход run_main().
+_telegram_guard = mock.patch.object(
+    telegram_notify.urllib.request, "urlopen",
+    side_effect=AssertionError(
+        "Тест попытался отправить реальное сообщение в Telegram — "
+        "используй run_main() (обнуляет TELEGRAM_BOT_TOKEN) или замокай "
+        "telegram_notify.send явно."))
+
+
+def setUpModule():
+    _telegram_guard.start()
+
+
+def tearDownModule():
+    _telegram_guard.stop()
 
 
 class _Playwright:
@@ -125,6 +146,11 @@ class MainFlow(unittest.TestCase):
             "generate_referral_message": lambda **_: "text",
             "send_connection_request": send,
             "is_blocked": lambda *_: False,
+            # Тесты не должны слать настоящие сообщения в настоящий Telegram
+            # человека, даже если в его config.py стоят настоящие токен и
+            # chat_id: пустые значения отключают отправку (см. telegram_notify).
+            "TELEGRAM_BOT_TOKEN": "",
+            "TELEGRAM_CHAT_ID": "",
         }
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
