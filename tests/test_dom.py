@@ -199,7 +199,7 @@ class SignedOut(_Browser):
             "ссылка на вход в описании": MEMBER_NAV + '<main><a href="https://www.linkedin.com/'
                                          'login">apply here</a></main>',
             "страница без меню и без входа": JOB_PAGE,
-            "профиль с login в адресе": '<main><a href="https://www.linkedin.com/in/loginov-ivan/">'
+            "профиль с login в адресе": '<main><a href="https://www.linkedin.com/in/loginova-test/">'
                                         "Ivan</a></main>",
             "чужой сайт со страницей входа": '<main><a href="https://example.com/login">x</a></main>',
         }
@@ -374,11 +374,11 @@ def _messaging_page(rows):
 
 class ConversationList(_Browser):
     ROWS = [
-        ["Subhan Ali", "Nov 13", "Nov 13", "You sent an attachment"],
-        ["Status is reachable", "Mishiko Lazariia", "Jan 20, 2024", "Jan 20, 2024",
+        ["Faisal Ali", "Nov 13", "Nov 13", "You sent an attachment"],
+        ["Status is reachable", "Giorgi Beridze", "Jan 20, 2024", "Jan 20, 2024",
          "You: Absolutely!"],
-        ["Joy Bhowmick", "Sep 6", "Sep 6", "Joy: Hi"],
-        ["Status is online", "Sharad Dube", "3:22 PM", "3:22 PM", "Sharad: Oh ok",
+        ["Neel Bose", "Sep 6", "Sep 6", "Neel: Hi"],
+        ["Status is online", "Vikram Rao", "3:22 PM", "3:22 PM", "Vikram: Oh ok",
          ". Active conversation"],
     ]
 
@@ -390,11 +390,11 @@ class ConversationList(_Browser):
 
     def test_rows_and_last_messages(self):
         self.assertEqual(self.read(self.ROWS), {
-            "Subhan Ali": "You sent an attachment",
+            "Faisal Ali": "You sent an attachment",
             # до 15.11 строки с годом в дате диалогами не считались — 71 из 563
-            "Mishiko Lazariia": "You: Absolutely!",
-            "Joy Bhowmick": "Joy: Hi",
-            "Sharad Dube": "Sharad: Oh ok",
+            "Giorgi Beridze": "You: Absolutely!",
+            "Neel Bose": "Neel: Hi",
+            "Vikram Rao": "Vikram: Oh ok",
         })
 
     def test_list_of_old_conversations_is_found(self):

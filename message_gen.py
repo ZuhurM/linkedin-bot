@@ -107,7 +107,7 @@ def clean_full_name(raw: str) -> str:
     """Полное имя из замусоренной строки поиска LinkedIn.
 
     Источник мусора: карточки в поиске людей склеивают весь текст без
-    разделителей ("Charlotte Brown Charlotte Brown  2ndTalent Acquisition
+    разделителей ("Emma Clarke Emma Clarke  2ndTalent Acquisition
     @ Kraken..."), а имя внутри почти всегда продублировано дважды подряд.
     Используется везде, где раньше в лог/приветствие/консоль уходила
     вся эта строка целиком.
@@ -117,8 +117,8 @@ def clean_full_name(raw: str) -> str:
     # Без границы слова после "2nd": LinkedIn клеит степень к должности
     # ("2ndTalent Acquisition"), и с \b хвост не отрезался.
     text = re.split(r"[•|·]|\d(?:st|nd|rd|th)", raw.strip())[0]
-    # Бейджи, приклеенные к имени без разделителя: "Bogdan K. is open to
-    # workBogdan K.", "Ali Karim hiring". Без границы слова после "work" —
+    # Бейджи, приклеенные к имени без разделителя: "Pavel K. is open to
+    # workPavel K.", "Ali Nasser hiring". Без границы слова после "work" —
     # дальше сразу идёт повтор имени.
     text = re.sub(r"\s*(?:is open to work|open to work|open_to_work|is hiring)\s*",
                   " ", text, flags=re.I)
@@ -128,7 +128,7 @@ def clean_full_name(raw: str) -> str:
     text = " ".join(text.split()).strip(" ,;")
     if not text:
         return ""
-    # Имя, склеенное само с собой без пробела: "Marc KaufmanMarc Kaufman".
+    # Имя, склеенное само с собой без пробела: "Paul BeckerPaul Becker".
     half = len(text) // 2
     if len(text) % 2 == 0 and half > 1 and text[:half] == text[half:]:
         text = text[:half]
@@ -147,7 +147,7 @@ _NAME_TITLES = {"dr", "eng", "engr", "mr", "mrs", "ms", "miss", "prof", "sir",
 def first_name_of(full_name: str) -> str:
     """Достаёт имя из строки поиска LinkedIn.
 
-    В выдаче имя приходит замусоренным: "Charlotte Brown Charlotte Brown
+    В выдаче имя приходит замусоренным: "Emma Clarke Emma Clarke
     - 2ndTalent Acquisition @ Kraken...". Берём начало строки до первого
     разделителя и отбрасываем дубль имени.
     """
@@ -163,7 +163,7 @@ def first_name_of(full_name: str) -> str:
     if not words:
         return "there"
     name = words[0].strip(",.:;")
-    # имя часто продублировано ("Charlotte Brown Charlotte Brown")
+    # имя часто продублировано ("Emma Clarke Emma Clarke")
     return name if len(name) > 1 else "there"
 
 

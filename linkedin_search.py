@@ -131,7 +131,7 @@ class SessionLost(BaseException):
 
 
 # Первый сегмент пути у страниц входа и проверки. Сравниваем сегмент
-# целиком: подстрока "/login" сидит и в профиле /in/loginov-ivan/.
+# целиком: подстрока "/login" сидит и в профиле /in/loginova-test/.
 _SESSION_WALL_PATHS = {"login", "authwall", "checkpoint", "uas", "signup"}
 
 

@@ -652,7 +652,7 @@ class UnconfirmedInvites(_TempLog):
         job = {"company": "Halian", "title": "Business Analyst", "url": "https://x/jobs/view/1/",
                "direction": "ba"}
         fail = "Клик прошёл, но LinkedIn не показал Pending — запрос НЕ отправлен"
-        for slug in ("mairaj-khan", "really-not-sent"):
+        for slug in ("tariq-khan", "really-not-sent"):
             logger.write_log(dict(job, recruiter_name=slug.replace("-", " ").title(),
                                   recruiter_url=f"https://www.linkedin.com/in/{slug}/",
                                   contact_type="hr"), "письмо", False, fail, "")
@@ -660,17 +660,17 @@ class UnconfirmedInvites(_TempLog):
         page = mock.Mock()
         sent_urls = set()
         with mock.patch.object(main, "fetch_pending_invitations",
-                               lambda *_: PendingInvites({"mairaj-khan"}, 1, ok=True)), \
+                               lambda *_: PendingInvites({"tariq-khan"}, 1, ok=True)), \
              contextlib.redirect_stdout(io.StringIO()):
             main.follow_up_accepted(page, 10, sent_urls,
                                     KnownConversations(names={"nobody at all"}, ok=True))
         # фаза вакансий в этом же прогоне не должна счесть его новым
-        self.assertEqual(sent_urls, {"https://www.linkedin.com/in/mairaj-khan/"})
+        self.assertEqual(sent_urls, {"https://www.linkedin.com/in/tariq-khan/"})
         queue = {r["url"]: r for r in logger.get_pending_connect_records()}
         # среди висящих — вернулся в очередь, с письмом и типом контакта
-        self.assertIn("https://www.linkedin.com/in/mairaj-khan/", queue)
-        self.assertEqual(queue["https://www.linkedin.com/in/mairaj-khan/"]["contact_type"], "hr")
-        self.assertEqual(queue["https://www.linkedin.com/in/mairaj-khan/"]["message"], "письмо")
+        self.assertIn("https://www.linkedin.com/in/tariq-khan/", queue)
+        self.assertEqual(queue["https://www.linkedin.com/in/tariq-khan/"]["contact_type"], "hr")
+        self.assertEqual(queue["https://www.linkedin.com/in/tariq-khan/"]["message"], "письмо")
         # не среди висящих — приглашение и правда не ушло, в очередь не ставим
         self.assertNotIn("https://www.linkedin.com/in/really-not-sent/", queue)
         # возвращённое — «ожидает», в недельный лимит сегодня не идёт
@@ -748,14 +748,14 @@ class ReplyTracking(_TempLog):
         self.assertEqual(len(self.marks()), 2)
 
     def test_two_people_with_one_name_are_not_guessed(self):
-        self.letter("Mohammed Imran", slug="mohammed-imran-1")
-        self.letter("Mohammed Imran", slug="mohammed-imran-2")
-        self.assertEqual(self.run_replies({"mohammed imran": "Mohammed: Hello"}), "")
+        self.letter("Mohammed Faris", slug="mohammed-faris-1")
+        self.letter("Mohammed Faris", slug="mohammed-faris-2")
+        self.assertEqual(self.run_replies({"mohammed faris": "Mohammed: Hello"}), "")
         self.assertEqual(self.marks(), [])
 
     def test_dirty_name_from_search_is_matched(self):
-        self.letter("Bogdan K. is open to workBogdan K.", slug="bogdan-k")
-        self.run_replies({"bogdan klimenko": "Bogdan: Спасибо!"})
+        self.letter("Pavel K. is open to workPavel K.", slug="pavel-k")
+        self.run_replies({"pavel kostin": "Pavel: Спасибо!"})
         self.assertEqual([m[1] for m in self.marks()], ["reply"])
 
 

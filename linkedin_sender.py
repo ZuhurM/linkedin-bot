@@ -419,7 +419,7 @@ def get_btn_type(page: Page) -> str:
     # <Имя>". Отличие одно — имя в aria-label. Поэтому статус читаем только
     # с кнопок, где стоит имя владельца профиля, а Message — только с его
     # собственной ссылки (у неё aria-label пустой, у соседей — с именем).
-    # Без этого висящее приглашение соседу (Nadia Sultana в сайдбаре) делало
+    # Без этого висящее приглашение соседу (Nora Salem в сайдбаре) делало
     # ЧУЖОЙ профиль "уже приглашённым", а сайдбарный "Message John" —
     # "доступным для письма".
     owner = _profile_owner_name(page)
@@ -870,10 +870,10 @@ def conversation_preview(name: str, known: KnownConversations):
 
     Сверка строже, чем в already_in_conversations. Там лишнее совпадение
     всего лишь пропускает письмо, а здесь чужой ответ приписался бы другому:
-    только имя целиком или его начало из двух и более слов («Vanithaa Kumar»
-    и «Vanithaa Kumar PMP»), и только если такое совпадение одно. Поиск
-    людей прячет фамилию до инициала («Arul R.»), а переписка показывает её
-    целиком («Arul Ramalingam») — инициал сверяем с началом слова.
+    только имя целиком или его начало из двух и более слов («Leela Menon»
+    и «Leela Menon PMP»), и только если такое совпадение одно. Поиск
+    людей прячет фамилию до инициала («Ravi R.»), а переписка показывает её
+    целиком («Ravi Raman») — инициал сверяем с началом слова.
     """
     n = _norm_name(name)
     if not n:
@@ -904,7 +904,7 @@ def _profile_name(page: Page) -> str:
     """Имя человека со страницы его профиля.
 
     В новом UI на странице профиля нет <h1> — имя надёжнее всего берётся
-    из <title> вида "Anuj Dixit | LinkedIn".
+    из <title> вида "Rohan Mehta | LinkedIn".
     """
     try:
         return page.evaluate(r"""
@@ -1120,7 +1120,7 @@ def _chat_identity(frame: Frame, target_url: str, target_name: str,
 
     # Слаг не совпал — это ещё НЕ значит, что чат чужой: LinkedIn нередко
     # рендерит ссылку в URN-форме (/in/ACoAAD...) вместо человекочитаемой
-    # (/in/shijina-366a141b5). Это один и тот же человек, поэтому прежде чем
+    # (/in/meera-10a2b3c4d). Это один и тот же человек, поэтому прежде чем
     # блокировать отправку, сверяем имя в шапке чата.
     text = (info.get("text") or "").lower()
     parts = [w for w in re.split(r"[^\w\-]+", (target_name or "").lower()) if len(w) > 2]
@@ -1128,8 +1128,8 @@ def _chat_identity(frame: Frame, target_url: str, target_name: str,
         return False, "имя адресата неизвестно — не рискую отправлять"
     # Нужны имя И фамилия, а не любое слово из имени: по одному "ali" или
     # "muhammad" совпадает половина чатов. Одиночное имя — только длинное.
-    # Сравниваем целые слова, не подстроки: "hammad" находился внутри
-    # "muhammad", и Muhammad Hammad подтверждался чатом с Muhammad Ali.
+    # Сравниваем целые слова, не подстроки: "rahman" находился внутри
+    # "abdulrahman", и Abdulrahman Rahman подтверждался чатом с Abdulrahman Ali.
     words = set(re.findall(r"[\w\-]+", text))
     need = parts[:2]
     if all(w in words for w in need) and (len(need) == 2 or len(need[0]) >= 4):
@@ -1240,8 +1240,8 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
         # кнопку с aria-label "Message <Имя>" — а это кнопки соседей из
         # сайдбара, — и сверка адресата тогда шла по ВСЕМ URN, найденным в
         # HTML профиля, включая тех же соседей: чужой чат проходил проверку.
-        # Тот же класс ошибки, что 11.09 отправил приглашение Nadia Sultana
-        # вместо Muhsen Ahmed. Нет своей ссылки — не пишем.
+        # Тот же класс ошибки, что 11.09 отправил приглашение Nora Salem
+        # вместо Karim Nasser. Нет своей ссылки — не пишем.
         compose_url, own_urn = _own_message_link(page)
         if not compose_url:
             return {"success": False,
@@ -1642,7 +1642,7 @@ def send_via_connect(page: Page, message: str = None, profile_url: str = None) -
             # Старый путь через '...' искал кнопки по всей странице
             # (button[aria-label*="More"], span:has-text("Connect")) и
             # хватал Connect соседа из сайдбара — 11.09 так ушло приглашение
-            # Nadia Sultana вместо Muhsen Ahmed. Здесь чужое меню ничего не
+            # Nora Salem вместо Karim Nasser. Здесь чужое меню ничего не
             # даст: ссылка с чужим vanityName отбрасывается.
             invite = _invite_url(page, profile_url)
             if not invite:
@@ -1766,14 +1766,14 @@ def _same_person(a: str, b: str) -> bool:
 
     Это вторая линия защиты: адресата уже гарантирует ссылка приглашения,
     чей vanityName сверен с профилем (см. _invite_url). Здесь ловим грубое
-    несовпадение вроде Nadia Sultana вместо Muhsen Ahmed.
+    несовпадение вроде Nora Salem вместо Karim Nasser.
 
     Два правила:
     - одно имя целиком входит в другое — по словам, а не подстрокой:
-      "Muhsen Ahmed, CBAP" — это Muhsen Ahmed, а "Sara Alina" — не Sara Ali;
+      "Karim Nasser, CBAP" — это Karim Nasser, а "Sara Alina" — не Sara Ali;
     - совпала фамилия, а одно из имён входит в другое. 21.09 так вычеркнули
-      навсегда Svitlana Putiatina: в окне приглашения стояло "Lana (Business
-      I IT Recruiter/HR /Talanted Sourser) Putiatina" — люди сокращают имя
+      навсегда Natalia Petrenko: в окне приглашения стояло "Talia (Business
+      I IT Recruiter/HR /Talanted Sourser) Petrenko" — люди сокращают имя
       и вписывают в него должность. Imran Khan и Mohammed Khan так не
       совпадут.
     """
@@ -1798,7 +1798,7 @@ def _finish_connect(page: Page, profile_url: str = None, owner_name: str = "") -
     профиле, а не фактом клика: клик может «пройти», а запрос не уйти.
 
     Перед кликом сверяем, кому адресовано окно: без этой проверки 11.09
-    ушло приглашение Nadia Sultana, когда бот добавлял Muhsen Ahmed.
+    ушло приглашение Nora Salem, когда бот добавлял Karim Nasser.
     """
     for sel in ('button[aria-label="Send without a note"]',
                 'button:has-text("Send without a note")',
@@ -1898,8 +1898,8 @@ def get_connection_degree(page: Page) -> str:
                 // Бейдж ищем ТОЛЬКО рядом с именем владельца профиля.
                 // Раньше брался первый бейдж из всех span документа — а это
                 // почти всегда сосед из панели "Люди, которых тоже смотрели":
-                // у профиля Connie Ng ("· 2nd") возвращалось "3rd+" от Julia
-                // Bong. Из-за этого follow_up_accepted не видел принятых
+                // у профиля Mei Ho ("· 2nd") возвращалось "3rd+" от соседа
+                // из панели. Из-за этого follow_up_accepted не видел принятых
                 // приглашений: он пишет только при степени 1st.
                 var main = document.querySelector('main');
                 if (!main) return '';
@@ -1918,7 +1918,7 @@ def get_connection_degree(page: Page) -> str:
                 // Читаем ТОЛЬКО innerText, без textContent: в шапке лежит
                 // СКРЫТЫЙ узел "· 1st", он не виден и в текст родителя не
                 // входит, но textContent отдавал его как настоящий — и
-                // Connie Ng ("· 2nd") определялась как 1st, то есть как уже
+                // Mei Ho ("· 2nd") определялась как 1st, то есть как уже
                 // принятый контакт.
                 var nodes = main.querySelectorAll('p, span, div');
                 for (var i = 0; i < nodes.length; i++) {

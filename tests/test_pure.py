@@ -41,20 +41,20 @@ class _FrameStub:
 
 class NameMatching(unittest.TestCase):
     def test_norm_name(self):
-        self.assertEqual(ls._norm_name("  Muhammad Ammar Yasir - PMP, CSM "),
-                         "muhammad ammar yasir - pmp csm")
+        self.assertEqual(ls._norm_name("  Ahmad Bilal Tariq - PMP, CSM "),
+                         "ahmad bilal tariq - pmp csm")
         self.assertEqual(ls._norm_name(""), "")
 
     def test_same_person(self):
-        self.assertTrue(ls._same_person("Connie Ng", "Connie Ng"))
-        self.assertTrue(ls._same_person("Muhsen Ahmed", "Muhsen Ahmed, CBAP"))
-        self.assertFalse(ls._same_person("Nadia Sultana", "Muhsen Ahmed"))
-        self.assertFalse(ls._same_person("", "Muhsen Ahmed"))
-        self.assertFalse(ls._same_person("Nadia Sultana", ""))
+        self.assertTrue(ls._same_person("Mei Ho", "Mei Ho"))
+        self.assertTrue(ls._same_person("Karim Nasser", "Karim Nasser, CBAP"))
+        self.assertFalse(ls._same_person("Nora Salem", "Karim Nasser"))
+        self.assertFalse(ls._same_person("", "Karim Nasser"))
+        self.assertFalse(ls._same_person("Nora Salem", ""))
         # 21.09: сокращённое имя с должностью внутри — тот же человек
         self.assertTrue(ls._same_person(
-            "Lana (Business I IT Recruiter/HR /Talanted Sourser) Putiatina",
-            "Svitlana Putiatina"))
+            "Talia (Business I IT Recruiter/HR /Talanted Sourser) Petrenko",
+            "Natalia Petrenko"))
         # одна фамилия, разные имена — разные люди
         self.assertFalse(ls._same_person("Imran Khan", "Mohammed Khan"))
         # вхождение по словам, а не подстрокой
@@ -62,20 +62,20 @@ class NameMatching(unittest.TestCase):
 
     def test_invite_recipient_regex(self):
         text = ("Add a note to your invitation?\n\nPersonalize your invitation to "
-                "Nadia Sultana by adding a note. LinkedIn members are more likely...")
-        self.assertEqual(ls._INVITE_RECIPIENT_RE.search(text).group(1), "Nadia Sultana")
+                "Nora Salem by adding a note. LinkedIn members are more likely...")
+        self.assertEqual(ls._INVITE_RECIPIENT_RE.search(text).group(1), "Nora Salem")
 
     def test_chat_header_needs_first_and_last_name(self):
         def belongs(target, header):
             return ls._chat_belongs_to(_FrameStub(header),
                                        "https://www.linkedin.com/in/x-y/", target)[0]
-        self.assertFalse(belongs("Ali Karim", "chat with Ali Mohammed · 2nd"))
-        self.assertTrue(belongs("Ali Karim", "Ali Karim · Talent Partner"))
-        self.assertFalse(belongs("Ana", "Svetlana Baburina · HR"))
-        self.assertTrue(belongs("Prasangika", "Prasangika · Recruiter"))
-        # подстрока внутри слова не считается: 'hammad' в 'muhammad'
-        self.assertFalse(belongs("Muhammad Hammad", "Muhammad Ali · Analyst"))
-        self.assertTrue(belongs("Muhammad Hammad", "Muhammad Hammad · Analyst"))
+        self.assertFalse(belongs("Ali Nasser", "chat with Ali Mohammed · 2nd"))
+        self.assertTrue(belongs("Ali Nasser", "Ali Nasser · Talent Partner"))
+        self.assertFalse(belongs("Ana", "Svetlana Orlova · HR"))
+        self.assertTrue(belongs("Sharmila", "Sharmila · Recruiter"))
+        # подстрока внутри слова не считается: 'rahman' в 'abdulrahman'
+        self.assertFalse(belongs("Abdulrahman Rahman", "Abdulrahman Ali · Analyst"))
+        self.assertTrue(belongs("Abdulrahman Rahman", "Abdulrahman Rahman · Analyst"))
 
     def test_chat_confirmed_by_urn_in_url(self):
         class PageStub:
@@ -135,16 +135,16 @@ class KnownConversationsTest(unittest.TestCase):
         self.assertTrue(ls.already_in_conversations("Anyone", bad))
 
     def test_lookup(self):
-        good = ls.KnownConversations(names={"swadhi shree", "razeena siddiq"}, ok=True)
-        self.assertTrue(ls.already_in_conversations("Swadhi Shree", good))
-        self.assertTrue(ls.already_in_conversations("Swadhi Shree, CBAP", good))
+        good = ls.KnownConversations(names={"anika rao", "farah qureshi"}, ok=True)
+        self.assertTrue(ls.already_in_conversations("Anika Rao", good))
+        self.assertTrue(ls.already_in_conversations("Anika Rao, CBAP", good))
         self.assertFalse(ls.already_in_conversations("John Doe", good))
         self.assertTrue(ls.already_in_conversations("", good))
 
     def test_lookup_by_whole_words(self):
         known = ls.KnownConversations(
             names={"wali khan", "james", "ravi raman", "ahmed saleh",
-                   "prasangika", "maria lopez cbap"}, ok=True)
+                   "sharmila", "maria lopez cbap"}, ok=True)
         seen = lambda name: ls.already_in_conversations(name, known)
         # подстрока внутри слова и одно короткое имя — не та переписка
         self.assertFalse(seen("Ali Khan"))
@@ -155,7 +155,7 @@ class KnownConversationsTest(unittest.TestCase):
         self.assertTrue(seen("Maria Lopez"))
         self.assertTrue(seen("Ravi R."))
         # человек с одним именем: поиск дописал местоимения
-        self.assertTrue(seen("Prasangika (She/Her)"))
+        self.assertTrue(seen("Sharmila (She/Her)"))
         # чужая фамилия при том же имени и инициале — не та
         self.assertFalse(seen("Ravi K."))
 
@@ -197,26 +197,26 @@ class Replies(unittest.TestCase):
 
     def test_conversation_preview_is_strict(self):
         known = ls.KnownConversations(ok=True, previews={
-            "vanithaa kumar pmp": "a", "arul ramalingam": "b", "bogdan klimenko": "c",
-            "bogdan tarabukin": "d", "abdallah ahmed": "e", "jane": "f"})
-        self.assertEqual(ls.conversation_preview("Bogdan Klimenko", known), "c")
-        self.assertEqual(ls.conversation_preview("Vanithaa Kumar", known), "a")     # титул
-        self.assertEqual(ls.conversation_preview("Arul R.", known), "b")            # инициал
-        self.assertEqual(ls.conversation_preview("Bogdan K.", known), "c")
+            "leela menon pmp": "a", "ravi raman": "b", "pavel kostin": "c",
+            "pavel tarasov": "d", "hamza yusuf": "e", "jane": "f"})
+        self.assertEqual(ls.conversation_preview("Pavel Kostin", known), "c")
+        self.assertEqual(ls.conversation_preview("Leela Menon", known), "a")     # титул
+        self.assertEqual(ls.conversation_preview("Ravi R.", known), "b")            # инициал
+        self.assertEqual(ls.conversation_preview("Pavel K.", known), "c")
         # общего слова мало: чужой ответ приписался бы другому человеку
-        self.assertIsNone(ls.conversation_preview("Ahmed Al Eideh", known))
+        self.assertIsNone(ls.conversation_preview("Ahmed Al Rashed", known))
         self.assertIsNone(ls.conversation_preview("Jane Roe", known))
         self.assertIsNone(ls.conversation_preview("", known))
         # два подходящих диалога — не гадаем
-        known.previews["bogdan kovalenko"] = "g"
-        self.assertIsNone(ls.conversation_preview("Bogdan K.", known))
+        known.previews["pavel kozlov"] = "g"
+        self.assertIsNone(ls.conversation_preview("Pavel K.", known))
 
 
 class Blocklist(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
-        self.tmp.write("# комментарий\nhttps://www.linkedin.com/in/nadia-sultana-87139878/\n"
-                       "atisha-gupta-769954a7   # слаг без ссылки\n")
+        self.tmp.write("# комментарий\nhttps://www.linkedin.com/in/nora-salem-10000001/\n"
+                       "kavya-shah-20000002   # слаг без ссылки\n")
         self.tmp.close()
         self._orig = ls.DO_NOT_CONTACT_FILE
         ls.DO_NOT_CONTACT_FILE = Path(self.tmp.name)
@@ -226,19 +226,19 @@ class Blocklist(unittest.TestCase):
         os.unlink(self.tmp.name)
 
     def test_slug(self):
-        self.assertEqual(ls._profile_slug("https://www.linkedin.com/in/Connie-Ng-7b43a4131/?trk=x"),
-                         "connie-ng-7b43a4131")
+        self.assertEqual(ls._profile_slug("https://www.linkedin.com/in/Mei-Ho-1a2b3c4d5/?trk=x"),
+                         "mei-ho-1a2b3c4d5")
         self.assertEqual(ls._profile_slug("мусор"), "")
 
     def test_blocked(self):
-        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/nadia-sultana-87139878"))
-        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/Nadia-Sultana-87139878/?trk=abc"))
-        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/atisha-gupta-769954a7/"))
-        self.assertFalse(ls.is_blocked("https://www.linkedin.com/in/connie-ng-7b43a4131/"))
+        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/nora-salem-10000001"))
+        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/Nora-Salem-10000001/?trk=abc"))
+        self.assertTrue(ls.is_blocked("https://www.linkedin.com/in/kavya-shah-20000002/"))
+        self.assertFalse(ls.is_blocked("https://www.linkedin.com/in/mei-ho-1a2b3c4d5/"))
         self.assertFalse(ls.is_blocked(""))
 
     def test_send_functions_refuse_before_touching_page(self):
-        url = "https://www.linkedin.com/in/nadia-sultana-87139878/"
+        url = "https://www.linkedin.com/in/nora-salem-10000001/"
         self.assertFalse(ls.send_via_message(None, url, "text")["success"])
         self.assertFalse(ls.send_via_connect(None, profile_url=url)["success"])
 
@@ -259,7 +259,7 @@ class SessionWall(unittest.TestCase):
 
     def test_normal_pages_pass(self):
         # "/login" внутри слага — это профиль, а не страница входа
-        for url in ("https://www.linkedin.com/in/loginov-ivan/",
+        for url in ("https://www.linkedin.com/in/loginova-test/",
                     "https://www.linkedin.com/in/jane-roe/",
                     "https://www.linkedin.com/jobs/view/4469113803/",
                     "https://www.linkedin.com/messaging/compose/?recipient=ACoAA"):
@@ -342,8 +342,8 @@ class NoFalseFinalFailure(unittest.TestCase):
         self.assertFalse(_final(res), res["reason"])
 
     def test_other_person_in_invite_window_is_final(self):
-        with mock.patch.object(ls, "_invite_recipient", return_value="Nadia Sultana"):
-            res = ls._finish_connect(_PageStub(_Btn()), self.URL, "Muhsen Ahmed")
+        with mock.patch.object(ls, "_invite_recipient", return_value="Nora Salem"):
+            res = ls._finish_connect(_PageStub(_Btn()), self.URL, "Karim Nasser")
         self.assertFalse(res["success"])
         self.assertTrue(_final(res), res["reason"])
 
@@ -476,19 +476,19 @@ class CompanyCheck(unittest.TestCase):
     def test_works_at_real_cards(self):
         # 13.11: карточки из живого поиска — эти люди в компании вакансии
         same = [
-            ("AD Ports Group", self.card("Salwa Almashjari", "• 2nd",
+            ("AD Ports Group", self.card("Layla Haddad", "• 2nd",
              "HR Specialist @ AD Ports Group | Psychology Background",
              "Abu Dhabi Emirate, United Arab Emirates", "Pending",
              "Current: Employee Engagement Specialist at AD Ports Group")),
-            ("TOPPAN Security", self.card("Vivek Melath", "HR Coordinator at Toppan Security",
+            ("TOPPAN Security", self.card("Arjun Pillai", "HR Coordinator at Toppan Security",
                                           "Sharjah Emirate, United Arab Emirates")),
-            ("Huda Beauty", self.card("Jannet Braganza",
+            ("Huda Beauty", self.card("Rita Fernandes",
                                       "Talent Acquisition Specialist at Huda Beauty 💄",
                                       "Dubai, United Arab Emirates")),
-            ("Analog", self.card("David Wilson", "Talent Partner @ Analog | Ex-Stripe, Ex-Google",
+            ("Analog", self.card("Daniel Wright", "Talent Partner @ Analog | Ex-Stripe, Ex-Google",
                                  "United Arab Emirates")),
             ("United Arab Emirates University, Department of IT", self.card(
-                "Bashayer Al Nuaimi", "Strategic Business Analyst at United Arab Emirates University",
+                "Mariam Al Saadi", "Strategic Business Analyst at United Arab Emirates University",
                 "Al Ain, Abu Dhabi Emirate, United Arab Emirates")),
             ("Etihad", self.card("R", "Recruiter at Etihad Airways", "Abu Dhabi")),
             ("The Emirates Group", self.card("C", "Talent Acquisition at Emirates Group", "Dubai")),
@@ -499,26 +499,26 @@ class CompanyCheck(unittest.TestCase):
     def test_works_at_rejects_word_matches(self):
         # 13.11: этих бот принял за сотрудников, а они работают в другом месте
         other = [
-            ("Trades App", self.card("Alexandra I", "• 2nd", "Construction Recruiter",
+            ("Trades App", self.card("Victoria I", "• 2nd", "Construction Recruiter",
              "Greater Tampa Bay Area", "Current: National Skilled Trades Recruiter at LEAD")),
-            ("Trades App", self.card("Remmie Jane M.", "Global Recruiter | Skilled Trades Hiring",
+            ("Trades App", self.card("Tessa Jane M.", "Global Recruiter | Skilled Trades Hiring",
                                      "Current: Recruiter at SiteWorker")),
             # имя человека — не компания
-            ("Robert Walters", self.card("Robert James", "GCC Recruitment Specialist at Xpertise",
-                                         "Naresh Pattar & Thomas O’Connell are mutual connections")),
-            ("First Abu Dhabi Bank (FAB)", self.card("Irina Bauere", "Recruiter-Talent First",
+            ("Robert Walters", self.card("Robert Hayes", "GCC Recruitment Specialist at Xpertise",
+                                         "Suresh Patil & Liam Byrne are mutual connections")),
+            ("First Abu Dhabi Bank (FAB)", self.card("Elena Weber", "Recruiter-Talent First",
                                                      "Current: Professional Recruiter at Talent First")),
-            ("Analog", self.card("Priyabrata Sinha", "Principal Project Manager at Analog Devices")),
-            ("Emirates Flight Catering", self.card("Harshita Singh", "Project Manager || PMO",
+            ("Analog", self.card("Sourav Das", "Principal Project Manager at Analog Devices")),
+            ("Emirates Flight Catering", self.card("Pooja Verma", "Project Manager || PMO",
                                                    "Current: PMO at Emirates NBD")),
-            ("Emirates Flight Catering", self.card("Bincy Varghese", "HR Business Partner",
+            ("Emirates Flight Catering", self.card("Ann Mathew", "HR Business Partner",
                                                    "Current: HR at Emirates American School")),
             # местоположение — у любого жителя ОАЭ
             ("The Emirates Group", self.card("A", "Recruiter", "Dubai, United Arab Emirates")),
-            ("United Arab Emirates University", self.card("Ani Minasyan", "Recruiter",
+            ("United Arab Emirates University", self.card("Anna Sargsyan", "Recruiter",
              "Yerevan, Armenia", "Current: United Methodist Committee on Relief")),
             ("General Pension and Social Security Authority", self.card(
-                "Andrew Kuznetsov", "General Manager at TiSO Middle East")),
+                "Andrei Volkov", "General Manager at TiSO Middle East")),
             # общие знакомые и «Past:» — не место работы
             ("Halian", self.card("B", "Recruiter", "Halian Recruiter and 3 other mutual connections")),
             ("Halian", self.card("B", "Recruiter", "Past: Recruiter at Halian")),
@@ -583,16 +583,16 @@ class CompanyCheck(unittest.TestCase):
 
 class Names(unittest.TestCase):
     def test_clean_full_name(self):
-        self.assertEqual(clean_full_name("Charlotte Brown Charlotte Brown  2ndTalent Acquisition"), "Charlotte Brown")
-        self.assertEqual(clean_full_name("Bogdan K. is open to workBogdan K."), "Bogdan K.")
-        self.assertEqual(clean_full_name("Marc Kaufman is open to workMarc Kaufman"), "Marc Kaufman")
-        self.assertEqual(clean_full_name("Marc KaufmanMarc Kaufman"), "Marc Kaufman")
-        self.assertEqual(clean_full_name("Ali Karim hiring"), "Ali Karim")
-        self.assertEqual(clean_full_name("Shijina ."), "Shijina .")
+        self.assertEqual(clean_full_name("Emma Clarke Emma Clarke  2ndTalent Acquisition"), "Emma Clarke")
+        self.assertEqual(clean_full_name("Pavel K. is open to workPavel K."), "Pavel K.")
+        self.assertEqual(clean_full_name("Paul Becker is open to workPaul Becker"), "Paul Becker")
+        self.assertEqual(clean_full_name("Paul BeckerPaul Becker"), "Paul Becker")
+        self.assertEqual(clean_full_name("Ali Nasser hiring"), "Ali Nasser")
+        self.assertEqual(clean_full_name("Meera ."), "Meera .")
         self.assertEqual(clean_full_name(""), "")
 
     def test_first_name(self):
-        self.assertEqual(first_name_of("Charlotte Brown Charlotte Brown - 2nd"), "Charlotte")
+        self.assertEqual(first_name_of("Emma Clarke Emma Clarke - 2nd"), "Emma")
         self.assertEqual(first_name_of(""), "there")
         # титул перед именем — не имя
         self.assertEqual(first_name_of("Dr. Ahmed Saleh"), "Ahmed")

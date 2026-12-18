@@ -441,7 +441,7 @@ COOKIES_FILE  = os.path.expanduser("~/.linkedin-bot/linkedin_cookies.json")
 CV_FILE = DIRECTIONS["ba"]["cv"]
 
 # Подпись в письмах латиницей (письма на английском)
-MY_SIGNATURE = "Zukhur"
+MY_SIGNATURE = "Alex"
 
 # Сколько неудач подряд считаем поломкой и останавливаем прогон.
 MAX_FAIL_STREAK = 5
