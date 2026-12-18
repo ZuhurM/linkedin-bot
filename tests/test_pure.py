@@ -141,6 +141,25 @@ class KnownConversationsTest(unittest.TestCase):
         self.assertFalse(ls.already_in_conversations("John Doe", good))
         self.assertTrue(ls.already_in_conversations("", good))
 
+    def test_lookup_by_whole_words(self):
+        known = ls.KnownConversations(
+            names={"wali khan", "james", "ravi raman", "ahmed saleh",
+                   "prasangika", "maria lopez cbap"}, ok=True)
+        seen = lambda name: ls.already_in_conversations(name, known)
+        # подстрока внутри слова и одно короткое имя — не та переписка
+        self.assertFalse(seen("Ali Khan"))
+        self.assertFalse(seen("James Carter"))
+        self.assertFalse(seen("Maria Lopez-Garcia"))
+        # титул, сертификат, инициал вместо фамилии — та же переписка
+        self.assertTrue(seen("Dr. Ahmed Saleh"))
+        self.assertTrue(seen("Maria Lopez"))
+        self.assertTrue(seen("Ravi R."))
+        # человек с одним именем: поиск дописал местоимения
+        self.assertTrue(seen("Prasangika (She/Her)"))
+        # чужая фамилия при том же имени и инициале — не та
+        self.assertFalse(seen("Ravi K."))
+
+
 
 class Replies(unittest.TestCase):
     """Ответы на письма — по последнему сообщению диалога в списке переписок."""

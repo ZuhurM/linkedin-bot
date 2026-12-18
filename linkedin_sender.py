@@ -833,7 +833,36 @@ def already_in_conversations(name: str, known: KnownConversations) -> bool:
     if n in known.names:
         return True
     # имя из поиска может быть длиннее/короче (титулы, сертификаты)
-    return any(n in k or k in n for k in known.names if len(k) > 4)
+    return any(_names_overlap(n, k) for k in known.names)
+
+
+def _names_overlap(a: str, b: str) -> bool:
+    """Одно имя (нормализованное) входит в другое целыми словами подряд.
+
+    Раньше сравнивали подстрокой: «ali khan» находилось внутри «wali khan»,
+    а диалог с «james» гасил любого James — такие контакты молча выпадали
+    из работы. Теперь:
+      • слова сравниваются целиком; инициал совпадает с началом слова
+        («ravi r» и «ravi raman» — поиск прячет фамилию до буквы);
+      • короче двух слов — только длинное (от 6 букв) имя, стоящее первым:
+        у людей с одним именем поиск дописывает «(She/Her)» или «CBAP».
+    Лишнее совпадение лишь пропускает письмо, недостающее — шлёт второе,
+    поэтому правила не строже, чем нужно против этих двух ошибок.
+    """
+    wa, wb = a.split(), b.split()
+    short, long_ = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    if not short:
+        return False
+    if len(short) == 1:
+        return len(short[0]) >= 6 and long_[0] == short[0]
+
+    def same(x: str, y: str) -> bool:
+        return x == y or (len(x) == 1 and y.startswith(x)) or (len(y) == 1 and x.startswith(y))
+
+    for i in range(len(long_) - len(short) + 1):
+        if all(same(s, long_[i + j]) for j, s in enumerate(short)):
+            return True
+    return False
 
 
 def conversation_preview(name: str, known: KnownConversations):
