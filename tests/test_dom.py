@@ -469,3 +469,43 @@ class PasteCheck(_Browser):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Snapshots(_Browser):
+    """HTML страницы в момент отказа проверки — чтобы разбирать настоящую
+    разметку LinkedIn офлайн, без лишних заходов на сайт."""
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        import snapshots
+        self.snap = snapshots
+        self.dir = Path(tempfile.mkdtemp())
+        patcher = mock.patch.object(snapshots, "SNAPSHOTS_DIR", self.dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_page_and_frames_are_saved_with_reason(self):
+        self.page.set_content('<main><div class="msg-form__contenteditable">поле</div>'
+                              '<iframe srcdoc="<p>внутри фрейма</p>"></iframe></main>')
+        self.page.wait_for_timeout(200)
+        path = self.snap.save_snapshot(self.page, "Отправка не подтверждена: поле исчезло")
+        text = Path(path).read_text(encoding="utf-8")
+        self.assertIn("msg-form__contenteditable", text)
+        self.assertIn("внутри фрейма", text)
+        self.assertIn("Отправка не подтверждена", text)        # причина в шапке файла
+        self.assertTrue(Path(path).name.endswith(".html"))
+        self.assertEqual(Path(path).parent, self.dir)
+
+    def test_only_the_newest_are_kept(self):
+        self.page.set_content("<main>x</main>")
+        with mock.patch.object(self.snap, "SNAPSHOTS_KEEP", 3):
+            paths = [self.snap.save_snapshot(self.page, f"отказ {n}") for n in range(5)]
+        left = sorted(p.name for p in self.dir.glob("*.html"))
+        self.assertEqual(len(left), 3)
+        self.assertEqual(left, sorted(Path(p).name for p in paths[-3:]))
+
+    def test_broken_page_never_breaks_the_run(self):
+        broken = mock.Mock()
+        broken.content.side_effect = RuntimeError("Target closed")
+        self.assertIsNone(self.snap.save_snapshot(broken, "сбой"))

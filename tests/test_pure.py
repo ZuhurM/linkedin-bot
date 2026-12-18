@@ -6,7 +6,9 @@
 карточке, стоп-лист, чистка имён, фильтр направления, миграция лога,
 очередь на дожим, память вакансий.
 """
+import contextlib
 import csv
+import io
 import os
 import shutil
 import sys
@@ -389,6 +391,62 @@ class NoFalseFinalFailure(unittest.TestCase):
         page.url = "https://www.linkedin.com/checkpoint/challenge/AgF"
         with self.assertRaises(lsr.SessionLost):
             ls.send_connection_request(page, self.URL, "text")
+
+
+class SnapshotOnFailure(unittest.TestCase):
+    """Где проверка отказала, страница сохраняется до закрытия чата."""
+    URL = "https://www.linkedin.com/in/jane-roe/"
+
+    def run_send(self, belongs=(True, "ok"), outcome=("sent", 0)):
+        calls = mock.Mock()
+        page = mock.Mock()
+        page.url = self.URL
+        page.evaluate.return_value = "clicked: send"
+        frame = mock.Mock()
+        frame.evaluate.return_value = 300
+        patches = {
+            "is_blocked": lambda *_: False, "dismiss_popups": lambda *_: None,
+            "human_delay": lambda *_: None, "_profile_name": lambda *_: "Jane Roe",
+            "_own_message_link": lambda *_: (
+                "https://www.linkedin.com/messaging/compose/?recipient=URN1", "URN1"),
+            "_wait_composer": lambda *_, **__: True,
+            "get_msg_frame": lambda *_: frame,
+            "_chat_belongs_to": lambda *_, **__: belongs,
+            "attach_cv_in_frame": lambda *_: True,
+            "insert_text_in_frame": lambda *_: True,
+            "_send_outcome": lambda *_: outcome,
+            "close_all_chats": calls.close_all_chats,
+            "save_snapshot": calls.save_snapshot,
+        }
+        with contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                stack.enter_context(mock.patch.object(ls, name, value))
+            stack.enter_context(mock.patch("sys.stdout", new=io.StringIO()))
+            res = ls.send_via_message(page, self.URL, "Hi Jane", cv_path="cv.pdf")
+        names = [c[0] for c in calls.mock_calls]
+        return res, names, calls
+
+    def test_unconfirmed_chat_is_saved_before_closing(self):
+        res, names, calls = self.run_send(belongs=(False, "тред открыт для другого"))
+        self.assertFalse(res["success"])
+        self.assertIn("save_snapshot", names)
+        # последнее закрытие чата — после снимка (первое — уборка старых чатов)
+        self.assertLess(names.index("save_snapshot"),
+                        len(names) - 1 - names[::-1].index("close_all_chats"))
+        self.assertIn("Чат не подтверждён", calls.save_snapshot.call_args.args[1])
+
+    def test_unknown_send_outcome_is_saved_before_closing(self):
+        res, names, calls = self.run_send(outcome=("unknown", 0))
+        self.assertTrue(res["uncertain"])
+        # последнее закрытие чата — после снимка (первое — уборка старых чатов)
+        self.assertLess(names.index("save_snapshot"),
+                        len(names) - 1 - names[::-1].index("close_all_chats"))
+        self.assertIn(ls.UNCONFIRMED_SEND_MARKER, calls.save_snapshot.call_args.args[1])
+
+    def test_successful_send_saves_nothing(self):
+        res, names, _ = self.run_send()
+        self.assertTrue(res["success"])
+        self.assertNotIn("save_snapshot", names)
 
 
 class CompanyCheck(unittest.TestCase):

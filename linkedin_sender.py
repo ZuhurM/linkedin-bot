@@ -6,6 +6,7 @@ from playwright.sync_api import Page, Frame, TimeoutError as PlaywrightTimeout
 
 from linkedin_search import check_session
 from logger import UNCONFIRMED_SEND_MARKER
+from snapshots import save_snapshot
 
 
 def human_delay(min_s=1.0, max_s=3.5):
@@ -1204,6 +1205,13 @@ def _send_outcome(page: Page, frame: Frame, message: str,
     return "unknown", 0
 
 
+def _snap(page: Page, reason: str):
+    """Снимок страницы при отказе проверки (см. snapshots.py) — до закрытия чата."""
+    path = save_snapshot(page, reason)
+    if path:
+        print(f"   📸 Страница сохранена для разбора: {path}")
+
+
 def send_via_message(page: Page, recruiter_url: str, message: str,
                      cv_path: str = None) -> dict:
     """Отправляет сообщение + CV через правильный фрейм.
@@ -1244,6 +1252,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
         # вместо Karim Nasser. Нет своей ссылки — не пишем.
         compose_url, own_urn = _own_message_link(page)
         if not compose_url:
+            _snap(page, "У профиля нет своей ссылки на переписку")
             return {"success": False,
                     "reason": "У профиля нет своей ссылки на переписку — не пишу"}
         if not own_urn:
@@ -1263,6 +1272,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
             # Нет поля ввода — писать нельзя (не контакт); ждать дальше
             # бессмысленно, уходим на приглашение (см. _wait_composer).
             if not _wait_composer(page, wait_s=10):
+                _snap(page, "На странице переписки нет поля ввода")
                 return {"success": False,
                         "reason": "На странице переписки нет поля ввода — "
                                   "LinkedIn не даёт писать не-контакту"}
@@ -1301,6 +1311,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
             return {"success": False, "reason": "Фрейм чата не найден"}
         if not ok:
             print(f"   🛑 {why} — НЕ отправляю")
+            _snap(page, f"Чат не подтверждён ({why})")
             close_all_chats(page)
             return {"success": False,
                     "reason": f"Чат не подтверждён ({why}) — сообщение НЕ отправлено"}
@@ -1313,6 +1324,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
             return {"success": False,
                     "reason": "резюме не задано, а письмо обещает вложение — не отправляю"}
         if not attach_cv_in_frame(page, msg_frame, cv):
+            _snap(page, "Резюме не прикрепилось")
             _remove_attachments(msg_frame)
             close_all_chats(page)
             return {"success": False,
@@ -1325,6 +1337,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
         if not ok:
             # Черновик с резюме не оставляем: при следующей попытке вложение
             # удвоилось бы, а чат с недописанным текстом висел бы открытым.
+            _snap(page, "Текст не вставился в поле")
             _remove_attachments(msg_frame)
             close_all_chats(page)
             return {"success": False,
@@ -1397,6 +1410,10 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
 
         outcome, after_len = _send_outcome(page, msg_frame, message)
         print(f"   📏 После отправки: {outcome} ({after_len} симв. в поле)")
+        if outcome == "left":
+            _snap(page, f"Текст остался в поле после Send ({after_len} симв.)")
+        elif outcome == "unknown":
+            _snap(page, f"{UNCONFIRMED_SEND_MARKER}: поле ввода исчезло")
         close_all_chats(page)
         if outcome == "left":
             return {"success": False,

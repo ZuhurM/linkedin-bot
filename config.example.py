@@ -446,6 +446,11 @@ MY_SIGNATURE = "Alex"
 # Сколько неудач подряд считаем поломкой и останавливаем прогон.
 MAX_FAIL_STREAK = 5
 
+# Снимки HTML страниц, где проверка бота отказала (см. snapshots.py): папка и
+# сколько последних хранить. В снимках настоящие имена — папка в .gitignore.
+SNAPSHOTS_DIR = "snapshots"
+SNAPSHOTS_KEEP = 30
+
 # --- Итоги прогона в Telegram ---
 # Создай бота через @BotFather (или возьми уже существующего), узнай chat_id
 # написав ему и открыв https://api.telegram.org/bot<TOKEN>/getUpdates.
