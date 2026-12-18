@@ -327,6 +327,14 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos,
                     "", True, f"Вакансия не по опыту: {fit['reason']}", "closed")
                 sent_urls.add(rec["url"])
                 continue
+            if fit["verdict"] == "unknown":
+                # Страница вакансии не загрузилась или Claude не ответил:
+                # закрыта ли она и хватает ли опыта, неизвестно. Письмо с
+                # резюме по непроверенной вакансии не шлём — человек принял
+                # приглашение и подождёт до следующего прогона.
+                print(f"   ⏸  {rec['name'][:32]} принял запрос, но вакансию проверить "
+                      f"не удалось ({fit['reason']}) — письмо отложу до следующего прогона")
+                continue
 
             print(f"   ✅ {rec['name'][:32]} принял запрос — отправляю сообщение "
                   f"[{d['role']}]")
@@ -1059,6 +1067,13 @@ def _run_messaging(report: "RunReport", messages_left: int) -> None:
                             job["title"], job["company"], FIT_RULES_REV)
             if fit["verdict"] == "mismatch":
                 print(f"   ⏭️  Опыта явно не хватает: {fit['reason']}")
+                continue
+            if fit["verdict"] == "unknown":
+                # Claude не ответил — хватает ли опыта, неизвестно. Людям по
+                # такой вакансии не пишем; статус не ставим, чтобы она вернулась
+                # в следующий прогон, как при незагрузившейся странице.
+                print(f"   ⏭️  Соответствие опыту проверить не удалось ({fit['reason']}) — "
+                      "вернусь в следующий раз")
                 continue
             if fit["verdict"] == "stretch":
                 print(f"   ℹ️  С натяжкой: {fit['reason']}")

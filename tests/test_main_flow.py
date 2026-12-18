@@ -98,7 +98,7 @@ class MainFlow(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def run_main(self, *, connects_week=0, jobs=(), people=(), results=(), convos=None,
-                 model_ok=True, company_people=None, follow_up=(0, 0)):
+                 model_ok=True, company_people=None, follow_up=(0, 0), fit=None):
         """Прогон main() с подменами → (вывод, кому ушли обращения, сбор вакансий).
 
         Подменённый дожим лежит в self.follow_up, запуск браузера — в
@@ -139,7 +139,7 @@ class MainFlow(unittest.TestCase):
             "collect_all_jobs": collect,
             "score_job_relevance": lambda jobs, *_: jobs,
             "load_job_page": lambda *_: True,
-            "assess_fit": lambda *_: {"verdict": "fit", "reason": ""},
+            "assess_fit": lambda *_: dict(fit or {"verdict": "fit", "reason": ""}),
             "hiring_team_from_page": lambda *_: [dict(p) for p in people],
             "find_company_contacts": self.company_search,
             "generate_message": lambda **_: "text",
@@ -358,6 +358,19 @@ class FailStreak(MainFlow):
         self.assertEqual(len(sent), main.MAX_FAIL_STREAK)
         self.assertIn("неудач подряд", out)
 
+    def test_unverified_vacancy_is_not_written_about(self):
+        # Claude не ответил на проверку соответствия — людям не пишем,
+        # вакансию не помечаем, чтобы она вернулась в следующий прогон
+        marks = mock.Mock()
+        with mock.patch.object(main, "mark_job", marks), \
+             mock.patch.object(main, "get_job_fit", lambda *_: None):
+            out, sent, _ = self.run_main(
+                jobs=[_job(1)], people=[_person(1)], results=[CONNECT],
+                fit={"verdict": "unknown", "reason": "проверка не удалась"})
+        self.assertEqual(sent, [])
+        marks.assert_not_called()
+        self.assertIn("проверить не удалось", out)
+
     def test_unconfirmed_letter_is_not_repeated_in_the_same_run(self):
         # Тот же рекрутер в двух вакансиях. Первое письмо: Send нажата, исход
         # неизвестен — второго письма через другую вакансию быть не должно.
@@ -492,6 +505,39 @@ class FollowUpBySentList(_TempLog):
         closed = [c for c in log.call_args_list if c.args[4] == "closed"]
         self.assertEqual([c.args[0]["recruiter_url"] for c in closed],
                          ["https://www.linkedin.com/in/withdrawn-three/"])
+
+    def test_unverified_vacancy_postpones_the_letter(self):
+        # принял приглашение, но вакансию проверить не удалось — письмо ждёт
+        recs = [self.rec("accepted-two")]
+        page, log = mock.Mock(), mock.Mock()
+        send = mock.Mock(return_value={"success": True, "action": "message", "reason": "ok"})
+        sent_urls = set()
+        unknown = {"closed": False, "verdict": "unknown",
+                   "reason": "страница вакансии не загрузилась"}
+        patches = {
+            "get_pending_connect_records": lambda: recs,
+            "fetch_pending_invitations": lambda *_: PendingInvites(set(), 0, ok=True),
+            "check_session": lambda *_: None, "dismiss_popups": lambda *_: None,
+            "human_delay": lambda *_: None, "is_blocked": lambda *_: False,
+            "get_connection_degree": lambda *_: "1st",
+            "get_btn_type": lambda *_: "message",
+            "job_status": lambda *_: unknown,
+            "generate_followup_message": lambda **_: "text",
+            "send_via_message": send, "write_log": log,
+        }
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                stack.enter_context(mock.patch.object(main, name, value))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            delivered, _ = main.follow_up_accepted(
+                page, 10, sent_urls, KnownConversations(names={"nobody at all"}, ok=True))
+        send.assert_not_called()
+        self.assertEqual(delivered, 0)
+        # не снят с очереди: ни строки в журнале, ни отметки «не трогать»
+        log.assert_not_called()
+        self.assertEqual(sent_urls, set())
+        self.assertIn("отложу", out.getvalue())
 
     def test_closing_needs_a_read_profile_without_pending(self):
         # кнопка Connect спрятана в More (unknown) — всё равно снимаем;
