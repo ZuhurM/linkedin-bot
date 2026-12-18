@@ -61,9 +61,14 @@ def save_snapshot(page, reason: str):
         return None
 
 
+# Имена снимков: 2026-12-19_10-30-00-123456_<причина>.html. Чистка трогает
+# только их — в общей папке чужие .html остаются целы.
+_OWN = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_*.html"
+
+
 def _prune():
     """Оставляет только последние SNAPSHOTS_KEEP снимков."""
-    files = sorted(SNAPSHOTS_DIR.glob("*.html"))
+    files = sorted(SNAPSHOTS_DIR.glob(_OWN))
     for old in files[:-SNAPSHOTS_KEEP] if SNAPSHOTS_KEEP > 0 else files:
         try:
             old.unlink()

@@ -467,10 +467,6 @@ class PasteCheck(_Browser):
         self.assertEqual(text, self._squash(LETTER))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Snapshots(_Browser):
     """HTML страницы в момент отказа проверки — чтобы разбирать настоящую
     разметку LinkedIn офлайн, без лишних заходов на сайт."""
@@ -505,7 +501,21 @@ class Snapshots(_Browser):
         self.assertEqual(len(left), 3)
         self.assertEqual(left, sorted(Path(p).name for p in paths[-3:]))
 
+    def test_prune_touches_only_its_own_files(self):
+        # ревью 19.12: в общей папке чистка стёрла бы чужие .html
+        (self.dir / "harness.html").write_text("чужой файл", encoding="utf-8")
+        self.page.set_content("<main>x</main>")
+        with mock.patch.object(self.snap, "SNAPSHOTS_KEEP", 1):
+            for n in range(3):
+                self.snap.save_snapshot(self.page, f"отказ {n}")
+        self.assertTrue((self.dir / "harness.html").exists())
+        self.assertEqual(len(list(self.dir.glob("*.html"))), 2)
+
     def test_broken_page_never_breaks_the_run(self):
         broken = mock.Mock()
         broken.content.side_effect = RuntimeError("Target closed")
         self.assertIsNone(self.snap.save_snapshot(broken, "сбой"))
+
+
+if __name__ == "__main__":
+    unittest.main()

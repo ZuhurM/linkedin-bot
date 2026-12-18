@@ -1256,6 +1256,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
             return {"success": False,
                     "reason": "У профиля нет своей ссылки на переписку — не пишу"}
         if not own_urn:
+            _snap(page, "В ссылке на переписку нет URN адресата")
             return {"success": False,
                     "reason": "В ссылке на переписку нет URN адресата — сверить не с чем, не пишу"}
         target_urns = {own_urn}
@@ -1272,7 +1273,8 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
             # Нет поля ввода — писать нельзя (не контакт); ждать дальше
             # бессмысленно, уходим на приглашение (см. _wait_composer).
             if not _wait_composer(page, wait_s=10):
-                _snap(page, "На странице переписки нет поля ввода")
+                # Снимка нет: для 2nd с кнопкой Message это обычный путь к
+                # приглашению, а не поломка — такие снимки вытесняли бы ценные.
                 return {"success": False,
                         "reason": "На странице переписки нет поля ввода — "
                                   "LinkedIn не даёт писать не-контакту"}
@@ -1308,6 +1310,7 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
                     return failed
 
         if not msg_frame:
+            _snap(page, "Фрейм чата не найден")
             return {"success": False, "reason": "Фрейм чата не найден"}
         if not ok:
             print(f"   🛑 {why} — НЕ отправляю")

@@ -1012,6 +1012,42 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.get_outcomes(),
                          {"https://www.linkedin.com/in/rec/": {"interview", "offer"}})
 
+    def test_outcome_keeps_final_failures_and_unconfirmed_connects(self):
+        # ревью 19.12: отметка становилась «последней строкой» человека и
+        # снимала окончательный отказ и сверку неподтверждённого приглашения
+        logger.init_log()
+        for slug in ("safe", "wait"):
+            logger.write_log(self._person(slug), "letter", True, "ok", "message")
+        logger.write_log(self._person("safe"), "", False,
+                         "Окно приглашения не для адресата (в окне: A B, ждали: C D) — не отправляю")
+        logger.write_log(self._person("wait"), "", False,
+                         f"{logger.UNCONFIRMED_CONNECT_MARKER} — повторю позже")
+        final = logger.get_final_failure_urls()
+        unconfirmed = [r["recruiter_url"] for r in logger.get_unconfirmed_connect_records()]
+        logger.record_outcome("safe", "interview")
+        logger.record_outcome("wait", "call")
+        self.assertEqual(logger.get_final_failure_urls(), final)
+        self.assertEqual([r["recruiter_url"] for r in logger.get_unconfirmed_connect_records()],
+                         unconfirmed)
+        self.assertTrue(final and unconfirmed)
+
+    def test_outcome_needs_a_delivered_letter(self):
+        # без доставленного письма отметка не попала бы в воронку — отказ
+        logger.init_log()
+        logger.write_log(self._person("invited", "hr"), "letter", True, "ok", "connect")
+        with self.assertRaises(ValueError) as caught:
+            logger.record_outcome("invited", "interview")
+        self.assertIn("не доставлено", str(caught.exception))
+        self.assertEqual(logger.get_outcomes(), {})
+
+    def test_outcome_slug_with_percent_encoding(self):
+        logger.init_log()
+        person = self._person("x")
+        person["recruiter_url"] = "https://www.linkedin.com/in/%D0%B8%D0%BC%D1%8F/"
+        logger.write_log(person, "letter", True, "ok", "message")
+        self.assertEqual(logger.record_outcome("https://www.linkedin.com/in/имя/", " Offer ")["stage"],
+                         "offer")
+
     def test_outcome_needs_a_known_person_and_stage(self):
         logger.init_log()
         logger.write_log(self._person("rec", "recruiter"), "letter", True, "ok", "message")
@@ -1069,6 +1105,11 @@ class LogAndState(unittest.TestCase):
             self.assertEqual(outcome.main(["nobody-here", "offer"]), 1)
             self.assertEqual(outcome.main([]), 1)
         self.assertIn("нет человека", err.getvalue())
+        # этап с пробелами: раньше строка записывалась, а команда падала
+        ok = io.StringIO()
+        with contextlib.redirect_stdout(ok):
+            self.assertEqual(outcome.main(["rec", " offer "]), 0)
+        self.assertIn("оффер", ok.getvalue())
         # воронка — и по команде, и в сводке прогона
         stats = io.StringIO()
         with contextlib.redirect_stdout(stats):

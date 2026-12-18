@@ -19,6 +19,7 @@ def main(argv) -> int:
     if argv[:1] == ["--stats"]:
         if not logger.get_outcomes():
             print("Результатов пока не отмечено.")
+            return 0
         logger.print_outcomes()
         return 0
     if len(argv) < 2:
@@ -30,7 +31,7 @@ def main(argv) -> int:
     except ValueError as e:
         print(f"Не записано: {e}", file=sys.stderr)
         return 1
-    ru = logger.OUTCOME_STAGES[logger._OUTCOME_ALIASES.get(stage.lower(), stage.lower())]
+    ru = logger.OUTCOME_STAGES[job["stage"]]
     # имя человека не печатаем лишний раз: достаточно компании и вакансии
     print(f"Записано: {ru} — {job['company']}, {job['title']}")
     return 0

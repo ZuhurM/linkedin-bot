@@ -447,7 +447,8 @@ MY_SIGNATURE = "Alex"
 MAX_FAIL_STREAK = 5
 
 # Снимки HTML страниц, где проверка бота отказала (см. snapshots.py): папка и
-# сколько последних хранить. В снимках настоящие имена — папка в .gitignore.
+# сколько последних хранить. В снимках настоящие имена — папка в .gitignore;
+# свою папку тоже исключи из git.
 SNAPSHOTS_DIR = "snapshots"
 SNAPSHOTS_KEEP = 30
 

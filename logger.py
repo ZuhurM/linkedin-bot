@@ -5,6 +5,7 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 from config import LOG_FILE
 
 # Память о вакансиях: какие уже отработаны, к каким вернуться. Без неё бот
@@ -407,6 +408,17 @@ def get_pending_connect_records() -> list:
 UNCONFIRMED_CONNECT_MARKER = "не показал Pending"
 
 
+def _is_note(row: dict) -> bool:
+    """Строка-пометка, а не попытка связаться: ответ, разговор, результат.
+
+    Читатели «последней строки человека» должны её пропускать: иначе отметка
+    результата снимала бы окончательный отказ (бот попробовал бы снова того,
+    кого закрыли ради безопасности) и сверку неподтверждённого приглашения.
+    """
+    action = row.get("action") or ""
+    return action in ("reply", "talk") or action.startswith("outcome_")
+
+
 def get_unconfirmed_connect_records() -> list:
     """Контакты, чью последнюю попытку бот записал как «Pending не показан».
 
@@ -424,7 +436,7 @@ def get_unconfirmed_connect_records() -> list:
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             url = row.get("recruiter_url", "")
-            if url and url != "—":
+            if url and url != "—" and not _is_note(row):
                 last[url] = row
     return [row for row in last.values()
             if (row.get("status") or "").startswith("❌")
@@ -467,7 +479,7 @@ def get_final_failure_urls() -> set:
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             url = row.get("recruiter_url", "")
-            if url and url != "—":
+            if url and url != "—" and not _is_note(row):
                 last[url] = (row.get("status", ""), row.get("reason", "") or "",
                              row.get("date", ""))
     return {url for url, (status, reason, date) in last.items()
@@ -639,7 +651,7 @@ _OUTCOME_ALIASES = {v: k for k, v in OUTCOME_STAGES.items()}
 
 def _slug(url_or_slug: str) -> str:
     """Слаг профиля из адреса или сам слаг: «.../in/jane-roe/?trk=x» → «jane-roe»."""
-    text = (url_or_slug or "").strip()
+    text = unquote((url_or_slug or "").strip())
     m = re.search(r"/in/([^/?#]+)", text)
     return (m.group(1) if m else text.strip("/")).lower()
 
@@ -669,10 +681,12 @@ def record_outcome(who: str, stage: str, note: str = "") -> dict:
                 last = row
                 if (row.get("status") or "").startswith("✅"):
                     letter = row
-    # письмо важнее приглашения: в нём вакансия, о которой писали
-    best = letter or last
-    if best is None:
+    if last is None:
         raise ValueError(f"в журнале нет человека «{who}»")
+    if letter is None:
+        # воронка считает только доставленные письма — отметка пропала бы молча
+        raise ValueError(f"письмо «{who}» не доставлено, результат в воронку не попадёт")
+    best = letter
     job = {"company": best.get("company", "—"), "title": best.get("job_title", "—"),
            "url": best.get("job_url", "—"), "location": best.get("location", "—"),
            "recruiter_name": best.get("recruiter", "—"),
@@ -680,7 +694,7 @@ def record_outcome(who: str, stage: str, note: str = "") -> dict:
            "contact_type": extra.get("contact_type", ""),
            "direction": extra.get("direction", "")}
     write_log(job, note, True, f"Результат: {OUTCOME_STAGES[key]}", f"outcome_{key}")
-    return job
+    return dict(job, stage=key)
 
 
 def get_outcomes() -> dict:
