@@ -160,7 +160,6 @@ class KnownConversationsTest(unittest.TestCase):
         self.assertFalse(seen("Ravi K."))
 
 
-
 class Replies(unittest.TestCase):
     """Ответы на письма — по последнему сообщению диалога в списке переписок."""
 
@@ -824,9 +823,10 @@ class LogAndState(unittest.TestCase):
         self.assertEqual({u.rstrip("/").rsplit("/", 1)[1]: r["kind"] for u, r in replies.items()},
                          {"peer": "reply", "peer2": "talk"})      # последняя отметка
         # тип контакта — из строки письма, у отметки он пустой
+        # «был разговор» — не ответ: идёт отдельно и в долю не входит
         self.assertEqual(logger.reply_stats(),
-                         {"letters": 3, "replied": 2,
-                          "by_type": [("рекрутеры вакансий", 0, 1), ("коллеги", 2, 2)]})
+                         {"letters": 3, "replied": 1, "talked": 1,
+                          "by_type": [("рекрутеры вакансий", 0, 1), ("коллеги", 1, 2)]})
 
     def test_migration_adds_column_and_keeps_rows(self):
         row = ["2026-09-01", "10:00:00", "Acme", "BA", "https://x/jobs/view/1/", "Dubai",

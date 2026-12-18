@@ -253,6 +253,8 @@ def print_summary():
         parts = ", ".join(f"{label} {got}/{total}" for label, got, total in stats["by_type"])
         print(f"   Ответили на письма: {stats['replied']} из {stats['letters']} ({share}%)"
               + (f" — {parts}" if parts else ""))
+        if stats["talked"]:
+            print(f"   Был разговор без видимого ответа: {stats['talked']}")
     print(f"   Лог сохранён в: {LOG_FILE}")
 
 def get_delivered_letters() -> dict:
@@ -311,15 +313,23 @@ CONTACT_LABELS = (("recruiter", "рекрутеры вакансий"), ("hr", "
 
 
 def reply_stats() -> dict:
-    """Сколько писем и ответов: {"letters", "replied", "by_type": [(подпись, ответов, писем)]}."""
+    """Сколько писем и ответов.
+
+    {"letters", "replied", "talked", "by_type": [(подпись, ответов, писем)]}.
+    Ответом считается только увиденный ответ человека. «Был разговор» —
+    последнее слово в диалоге твоё, ответа не видно — идёт отдельно: раньше
+    он засчитывался в ответы и завышал долю (24% вместо 9%).
+    """
     letters, replies = get_delivered_letters(), get_replies()
+    answered = {u for u, r in replies.items() if r["kind"] == "reply"}
+    talked = {u for u, r in replies.items() if r["kind"] == "talk"}
     by_type = []
     for key, label in CONTACT_LABELS:
         urls = [u for u, r in letters.items() if (r["contact_type"] or "") == key]
         if urls:
-            by_type.append((label, sum(u in replies for u in urls), len(urls)))
-    return {"letters": len(letters), "replied": sum(u in replies for u in letters),
-            "by_type": by_type}
+            by_type.append((label, sum(u in answered for u in urls), len(urls)))
+    return {"letters": len(letters), "replied": sum(u in answered for u in letters),
+            "talked": sum(u in talked for u in letters), "by_type": by_type}
 
 
 def get_pending_connect_records() -> list:

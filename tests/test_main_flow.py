@@ -720,7 +720,9 @@ class ReplyTracking(_TempLog):
         self.assertIn("Sure, send your CV", out)
         self.assertIn("Talked Person", out)
         self.assertNotIn("Silent Person", out)
-        self.assertEqual(logger.reply_stats()["replied"], 2)
+        # «был разговор» в ответы не засчитывается
+        self.assertEqual(logger.reply_stats()["replied"], 1)
+        self.assertEqual(logger.reply_stats()["talked"], 1)
 
     def test_marked_once_and_reminded_while_unanswered(self):
         self.letter("Replied Person")
