@@ -365,6 +365,8 @@ def follow_up_accepted(page, remaining: int, sent_urls: set, known_convos,
                         "contact_type": rec.get("contact_type") or "referral",
                         "action": "message"})
             else:
+                if result.get("uncertain"):
+                    sent_urls.add(rec["url"])   # письмо могло уйти — не повторять
                 print(f"      ❌ {result['reason']}")
 
             if delivered < remaining:
@@ -986,6 +988,13 @@ def _run_messaging(report: "RunReport", messages_left: int) -> None:
                 # останавливали прогон с «похоже, что-то сломалось».
                 sent_urls.add(person["url"])
                 print(f"   ⏸  {result['reason']}")
+            elif result.get("uncertain"):
+                # Send нажата, исход неизвестен: письмо могло уйти. Второй раз
+                # в этом прогоне (через другую вакансию) не пишем; в серию
+                # неудач идёт — пропавшее поле может значить, что сломалось.
+                sent_urls.add(person["url"])
+                fail_streak += 1
+                print(f"   ⚠️ {result['reason']}")
             else:
                 fail_streak += 1
                 print(f"   ❌ {result['reason']}")

@@ -354,6 +354,18 @@ class NoFalseFinalFailure(unittest.TestCase):
         connect.assert_called_once()
         self.assertTrue(res["success"])
 
+    def test_unconfirmed_letter_is_not_followed_by_invite(self):
+        # Send нажата, исход неизвестен — письмо могло уйти, приглашать не надо
+        unsure = {"success": False, "action": "message", "uncertain": True,
+                  "reason": f"{ls.UNCONFIRMED_SEND_MARKER}: поле ввода исчезло"}
+        with mock.patch.object(ls, "get_connection_degree", return_value="2nd"), \
+             mock.patch.object(ls, "get_btn_type", return_value="message"), \
+             mock.patch.object(ls, "send_via_message", return_value=unsure), \
+             mock.patch.object(ls, "send_via_connect") as connect:
+            res = ls.send_connection_request(_PageStub(), self.URL, "text")
+        connect.assert_not_called()
+        self.assertEqual(res, unsure)
+
     def test_session_wall_stops_instead_of_failing(self):
         page = _PageStub()
         page.url = "https://www.linkedin.com/checkpoint/challenge/AgF"
@@ -872,6 +884,22 @@ class LogAndState(unittest.TestCase):
                             "status": "❌ Ошибка", "reason": reason})
         final = {u.split("/in/")[1].strip("/") for u in logger.get_final_failure_urls()}
         self.assertEqual(final, {"no-link", "stop-list", "other-window"})
+
+    def test_unconfirmed_send_is_never_retried(self):
+        """Отправка не подтверждена — письмо могло уйти: не успех, но и не повтор."""
+        logger.init_log()
+        person = {"company": "Acme", "title": "Business Analyst",
+                  "url": "https://x/jobs/view/1/", "recruiter_name": "Pat Doe",
+                  "contact_type": "recruiter",
+                  "recruiter_url": "https://www.linkedin.com/in/pat-doe/"}
+        logger.write_log(person, "letter", True, "ok", "connect")
+        self.assertEqual(len(logger.get_pending_connect_records()), 1)
+        logger.write_log(person, "letter", False,
+                         f"{logger.UNCONFIRMED_SEND_MARKER}: поле ввода исчезло", "message")
+        self.assertIn(person["recruiter_url"], logger.get_messaged_urls())
+        self.assertEqual(logger.get_pending_connect_records(), [])   # дожима не будет
+        self.assertEqual(logger.get_today_count(), 0)                # доставленным не считается
+        self.assertNotIn(person["recruiter_url"], logger.get_final_failure_urls())
 
     def test_jobs_state(self):
         logger.mark_job("https://x/jobs/view/1/", "done", "BA", "Acme")

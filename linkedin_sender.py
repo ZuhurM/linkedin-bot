@@ -5,6 +5,7 @@ from urllib.parse import urljoin, unquote
 from playwright.sync_api import Page, Frame, TimeoutError as PlaywrightTimeout
 
 from linkedin_search import check_session
+from logger import UNCONFIRMED_SEND_MARKER
 
 
 def human_delay(min_s=1.0, max_s=3.5):
@@ -1110,6 +1111,70 @@ def _chat_identity(frame: Frame, target_url: str, target_name: str,
     return False, f"в шапке чата нет имени адресата ({target_name})"
 
 
+_SEND_STATE_JS = """
+    (snippet) => {
+        var area = document.querySelector(
+            '.msg-form__contenteditable, div[contenteditable="true"]');
+        var squash = function(s){ return (s || '').replace(/\\s+/g, '').toLowerCase(); };
+        var seen = false;
+        if (snippet) {
+            var items = document.querySelectorAll(
+                '.msg-s-event-listitem__body, .msg-s-message-list__event, '
+                + '.msg-s-message-list');
+            for (var i = 0; i < items.length && !seen; i++) {
+                if (area && items[i].contains(area)) continue;
+                if (squash(items[i].innerText || items[i].textContent).indexOf(snippet) >= 0)
+                    seen = true;
+            }
+        }
+        return {present: !!area,
+                len: area ? (area.textContent || '').trim().length : 0,
+                seen: seen};
+    }
+"""
+
+
+def _send_outcome(page: Page, frame: Frame, message: str,
+                  tries: int = 4, pause: float = 1.5) -> tuple:
+    """Что стало с письмом после Send: ('sent'|'left'|'unknown', знаков в поле).
+
+    Раньше успехом считалось «в поле 0 знаков», а пропавшее поле тоже давало
+    ноль: письмо, которое не ушло, записывалось отправленным. Теперь:
+      sent    — поле на месте и пустое, или письмо видно в треде;
+      left    — текст остался в поле: не ушло, можно повторить;
+      unknown — поля нет и письма в треде не видно: исход неизвестен.
+    Поле может пропасть ненадолго (LinkedIn переходит со страницы compose на
+    тред), поэтому смотрим несколько раз.
+    """
+    snippet = _squash(message or "")[:60].lower()
+    state = {}
+    for attempt in range(tries):
+        frames = [frame]
+        try:
+            frames += [f for f in page.frames if f is not frame]
+        except Exception:
+            pass
+        state, seen = {}, False
+        for i, fr in enumerate(frames):
+            try:
+                info = fr.evaluate(_SEND_STATE_JS, snippet) or {}
+            except Exception:
+                continue
+            seen = seen or bool(info.get("seen"))
+            if i == 0:
+                state = info
+        n = int(state.get("len") or 0)
+        # Текст в поле — точно не ушло, даже если похожее письмо есть в треде
+        # (например, прошлое).
+        if state.get("present") and n > 5:
+            return "left", n
+        if seen or state.get("present"):
+            return "sent", n
+        if attempt < tries - 1:
+            time.sleep(pause)
+    return "unknown", 0
+
+
 def send_via_message(page: Page, recruiter_url: str, message: str,
                      cv_path: str = None) -> dict:
     """Отправляет сообщение + CV через правильный фрейм.
@@ -1301,20 +1366,20 @@ def send_via_message(page: Page, recruiter_url: str, message: str,
 
         human_delay(2, 3)
 
-        # Проверяем что поле очистилось
-        after_len = msg_frame.evaluate("""
-            (function(){
-                var area = document.querySelector('.msg-form__contenteditable, div[contenteditable="true"]');
-                return area ? (area.textContent || '').trim().length : 0;
-            })()
-        """)
-        print(f"   📏 Текст после отправки: {after_len} симв.")
-
-        if after_len > 5:
-            close_all_chats(page)
-            return {"success": False, "reason": f"Текст остался ({after_len} симв.) — не отправлено"}
-
+        outcome, after_len = _send_outcome(page, msg_frame, message)
+        print(f"   📏 После отправки: {outcome} ({after_len} симв. в поле)")
         close_all_chats(page)
+        if outcome == "left":
+            return {"success": False,
+                    "reason": f"Текст остался ({after_len} симв.) — не отправлено"}
+        if outcome == "unknown":
+            # Send нажата, но ни поля, ни письма в треде не видно: письмо
+            # могло уйти. Успехом не считаем, а повтор дал бы второе письмо с
+            # резюме — поэтому особая причина, которую logger считает «уже
+            # написано» и в работу больше не берёт (см. UNCONFIRMED_SEND_MARKER).
+            return {"success": False, "action": "message", "uncertain": True,
+                    "reason": f"{UNCONFIRMED_SEND_MARKER}: поле ввода исчезло, письма "
+                              f"в треде не видно — повторять не буду, проверь переписку"}
         return {"success": True, "action": "message", "reason": "Сообщение + CV отправлено"}
 
     except Exception as e:
@@ -1880,6 +1945,10 @@ def send_connection_request(page: Page, recruiter_url: str, message: str,
         if degree == "1st" or btn_type == "message":
             msg_result = send_via_message(page, recruiter_url, message, cv_path)
             if msg_result["success"]:
+                return msg_result
+            if msg_result.get("uncertain"):
+                # Письмо могло уйти — приглашение вдогонку было бы лишним.
+                print(f"   ⚠️ {msg_result['reason']}")
                 return msg_result
             if degree == "1st":
                 # Уже в контактах — приглашать некого. Раньше бот всё равно шёл

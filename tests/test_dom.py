@@ -271,6 +271,40 @@ class Composer(_Browser):
         self.assertTrue(ls._wait_composer(self.page, wait_s=1))
 
 
+class SendOutcome(_Browser):
+    """Что стало с письмом после Send. Раньше пропавшее поле давало 0 знаков
+    и записывалось как отправленное письмо."""
+    LETTER = "Hi Jane,\nI saw the Business Analyst role at Acme and would love to talk."
+    EDITOR = ('<div class="msg-form__contenteditable" contenteditable="true" '
+              'role="textbox">{}</div>')
+    THREAD = ('<ul class="msg-s-message-list"><li class="msg-s-event-listitem__body">'
+              '{}</li></ul>')
+
+    def outcome(self, html):
+        self.page.set_content(f"<main>{html}</main>")
+        return ls._send_outcome(self.page, self.page.main_frame, self.LETTER,
+                                tries=2, pause=0.05)[0]
+
+    def test_empty_editor_means_sent(self):
+        self.assertEqual(self.outcome(self.EDITOR.format("")), "sent")
+
+    def test_text_left_in_editor_means_not_sent(self):
+        self.assertEqual(self.outcome(self.EDITOR.format(self.LETTER)), "left")
+        # даже если такое же письмо уже есть в треде (прошлое)
+        self.assertEqual(self.outcome(self.THREAD.format(self.LETTER)
+                                      + self.EDITOR.format(self.LETTER)), "left")
+
+    def test_vanished_editor_is_not_success(self):
+        self.assertEqual(self.outcome("<p>Something went wrong</p>"), "unknown")
+        # в треде чужое письмо — тоже не подтверждение
+        self.assertEqual(self.outcome(self.THREAD.format("Thanks, talk soon")), "unknown")
+
+    def test_vanished_editor_but_letter_in_thread_means_sent(self):
+        # LinkedIn ушёл с compose на тред: поля ещё нет, письмо уже видно
+        self.assertEqual(self.outcome(self.THREAD.format(self.LETTER.replace("\n", "<br>"))),
+                         "sent")
+
+
 def _sent_page(total: int, load_up_to: int, counter: str = "People ({total})") -> str:
     """Страница отправленных приглашений: по 10 карточек, догрузка прокруткой
     внутри <main>, как у LinkedIn 07.10. Плюс реклама со ссылкой на профиль.

@@ -358,6 +358,15 @@ class FailStreak(MainFlow):
         self.assertEqual(len(sent), main.MAX_FAIL_STREAK)
         self.assertIn("неудач подряд", out)
 
+    def test_unconfirmed_letter_is_not_repeated_in_the_same_run(self):
+        # Тот же рекрутер в двух вакансиях. Первое письмо: Send нажата, исход
+        # неизвестен — второго письма через другую вакансию быть не должно.
+        unsure = {"success": False, "action": "message", "uncertain": True,
+                  "reason": "Отправка не подтверждена: поле ввода исчезло"}
+        out, sent, _ = self.run_main(jobs=[_job(1), _job(2)], people=[_person(1)],
+                                     results=[unsure, CONNECT])
+        self.assertEqual(sent, [_person(1)["url"]])
+
 
 class JobSelection(MainFlow):
     def test_filters_and_interleaves_directions(self):

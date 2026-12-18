@@ -63,6 +63,12 @@ FINAL_FAILURE_MARKERS = (
     "заблокировал кнопку",     # LinkedIn просит email адресата
 )
 
+# Send нажата, а подтвердить отправку не удалось (поле ввода исчезло, письма
+# в треде не видно). Письмо могло уйти, и повтор прислал бы второе с резюме,
+# поэтому такой контакт считается «уже написанным» (см. _iter_success_rows),
+# в отличие от окончательных отказов — без срока давности. Проверяет владелец.
+UNCONFIRMED_SEND_MARKER = "Отправка не подтверждена"
+
 # Окончательный отказ — не навсегда. Причину пишет бот по тому, что увидел
 # на странице, и если LinkedIn сменит вёрстку, «ссылки нет нигде» начнёт
 # писаться всем подряд. Через 30 дней человек возвращается в работу: для
@@ -189,6 +195,10 @@ def _iter_success_rows():
             if not url or url == "—":
                 continue
             status = row.get("status", "")
+            if UNCONFIRMED_SEND_MARKER in (row.get("reason") or ""):
+                # письмо могло уйти — повторять нельзя (см. маркер)
+                yield url, "message"
+                continue
             if not (status.startswith("✅") or status.startswith("🤝") or status.startswith("⏸")):
                 continue
             action = (row.get("action") or "").strip().lower()
