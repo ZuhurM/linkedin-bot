@@ -1131,6 +1131,86 @@ class ModelErrors(unittest.TestCase):
         self.assertIsNone(self.call(mg.check_model, busy))     # прогон не отменяется
 
 
+class LetterVetting(unittest.TestCase):
+    """Текст модели уходит человеку только если похож на письмо."""
+
+    JOB = "https://www.linkedin.com/jobs/view/123/"
+    ME = "https://www.linkedin.com/in/alex-example/"
+    BODY = ("I came across the Business Analyst role at Acme and it fits what I do: "
+            "gathering requirements, mapping processes and turning them into clear "
+            "specifications for delivery teams. The focus on payments operations is "
+            "exactly the kind of problem I want to work on next.\n\n"
+            "I'm attaching my resume. Would you be open to a short call this week?")
+
+    def letter(self, greeting="Hi Jane,", body=None, sign="Best regards,\nAlex"):
+        return f"{greeting}\n\n{body or self.BODY}\n\n{sign}"
+
+    def setUp(self):
+        import message_gen as mg
+        self.mg = mg
+        for name, value in (("MY_SIGNATURE", "Alex"), ("MY_LINKEDIN_URL", self.ME)):
+            p = mock.patch.object(mg, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def vet(self, text, name="Jane"):
+        return self.mg._vet_letter(text, name, (self.JOB, self.ME))
+
+    def generate(self, model_text):
+        resp = mock.Mock(stop_reason="end_turn", content=[mock.Mock(text=model_text)])
+        with mock.patch.object(self.mg.client.messages, "create", return_value=resp), \
+             mock.patch("sys.stdout", new=__import__("io").StringIO()) as out:
+            text = self.mg.generate_message("Business Analyst", "Acme", "Jane Roe",
+                                            job_url=self.JOB)
+        return text, out.getvalue()
+
+    def test_normal_letter_passes(self):
+        self.assertEqual(self.vet(self.letter()), "")
+        self.assertEqual(self.vet(self.letter(body=self.BODY + f"\n\n{self.JOB}")), "")
+        self.assertEqual(self.vet(self.letter(body=self.BODY + f"\nMy profile: {self.ME}")), "")
+        # письмо после принятия приглашения начинается с благодарности
+        self.assertEqual(self.vet(self.letter(greeting="Thanks for connecting, Jane!")), "")
+        # имя адресата неизвестно — обращение «there» не проверяется
+        self.assertEqual(self.vet(self.letter(greeting="Hi there,"), name="there"), "")
+
+    def test_refusals_and_meta_text_are_rejected(self):
+        for bad in ("I'm sorry, but I can't write this message. " * 10,
+                    self.letter(body="I cannot help with that request. " + self.BODY),
+                    self.letter(greeting="Here's a draft for Jane:"),
+                    self.letter(sign="Alex\n\nLet me know if you'd like any changes."),
+                    self.letter(body="As an AI language model I " + self.BODY)):
+            self.assertNotEqual(self.vet(bad), "", bad[:50])
+
+    def test_letter_shape_is_checked(self):
+        self.assertIn("заглушка", self.vet(self.letter(body=self.BODY + " [Company]")))
+        self.assertIn("заглушка", self.vet(self.letter(sign="Best,\n<Your Name>\nAlex")))
+        self.assertIn("приветствия", self.vet(self.letter(greeting="Jane,")))
+        self.assertIn("имени", self.vet(self.letter(greeting="Hi Maria,")))
+        self.assertIn("подписи", self.vet(self.letter(sign="Best regards")))
+        self.assertIn("длина", self.vet(self.letter(body="Short.")))
+
+    def test_foreign_link_from_the_vacancy_text_is_rejected(self):
+        # описание вакансии могло подсунуть свою ссылку
+        for url in ("https://evil.example/apply", "www.evil.example",
+                    "https://www.linkedin.com/jobs/view/999/"):
+            self.assertIn("ссылка", self.vet(self.letter(body=f"{self.BODY}\nApply: {url}")))
+
+    def test_rejected_text_falls_back_to_template(self):
+        text, out = self.generate("I'm sorry, but I can't write this message.")
+        self.assertNotIn("sorry", text.lower())
+        self.assertTrue(text.startswith("Hi Jane"))
+        self.assertIn(self.JOB, text)
+        self.assertIn("отклонён", out)
+        # причина печатается, текст модели — нет
+        self.assertNotIn("can't write", out)
+
+    def test_good_text_is_sent_as_written(self):
+        good = self.letter(body=self.BODY + f"\n\n{self.JOB}")
+        text, out = self.generate(good)
+        self.assertEqual(text, good)
+        self.assertNotIn("отклонён", out)
+
+
 class JobSearchPaging(unittest.TestCase):
     """Когда поиск вакансий идёт на следующую страницу, а когда — нет."""
 

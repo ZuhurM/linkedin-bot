@@ -171,6 +171,75 @@ def _clean_output(text: str) -> str:
     return text
 
 
+# Ответы, которые письмом не являются: отказ, рассуждение о задаче, черновик
+# с пояснениями. Описание вакансии пишет посторонний работодатель, и оно
+# попадает в промпт — такой ответ можно спровоцировать и нарочно.
+_NOT_A_LETTER = re.compile(
+    r"\bI'?m sorry\b|\bI apologi[sz]e\b|\bas an AI\b|\blanguage model\b"
+    r"|\bI (?:can(?:'|no)?t|cannot|won'?t|am unable to|'m unable to|'m not able to)"
+    r" (?:help|write|assist|create|comply|draft|do that|fulfil|provide)"
+    r"|\bhere(?: i|')s (?:a|the|your)\b|\bI hope this helps\b"
+    r"|\blet me know if you(?:'d| would) like\b|\bfeel free to (?:adjust|edit|modify)\b",
+    re.I)
+# Незаполненные места шаблона: [Company], {name}, <Your Name>.
+_PLACEHOLDER = re.compile(r"\[[^\]\n]{1,40}\]|\{[^}\n]{1,40}\}|<[A-Za-z][^>\n]{0,30}>")
+_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
+# Письмо после принятия приглашения промпт велит начинать с благодарности.
+_GREETING = re.compile(r"^(?:hi|hello|dear|good (?:morning|afternoon|day)|thanks|thank you)\b",
+                       re.I)
+
+
+def _norm_url(url: str) -> str:
+    url = (url or "").strip().lower()
+    url = re.sub(r"^https?://", "", url)
+    url = re.sub(r"^www\.", "", url)
+    return url.rstrip("/.,;:!?")
+
+
+def _vet_letter(text: str, first_name: str, allowed_urls=()) -> str:
+    """Причина, по которой текст модели нельзя отправлять, или '' если можно.
+
+    Раньше ответ модели уходил человеку как есть: «I'm sorry, but I can't
+    write this message.» получил бы рекрутер, со ссылкой на вакансию поверх.
+    Проверяем то, что у настоящего письма есть всегда: приветствие адресату,
+    подпись, разумная длина, ссылки только наши — и нет отказа или заглушек.
+    """
+    body = (text or "").strip()
+    if not 300 <= len(body) <= 2000:
+        return f"длина {len(body)} знаков вне 300–2000"
+    if _NOT_A_LETTER.search(body):
+        return "похоже на отказ или пояснение модели, а не на письмо"
+    if _PLACEHOLDER.search(body):
+        return "в тексте незаполненная заглушка"
+    first_line = body.splitlines()[0].strip()
+    if not _GREETING.match(first_line):
+        return "нет приветствия в начале"
+    # Имя — в начале письма («Hi Jane,» или «Thanks for connecting, Jane!»).
+    if first_name and first_name != "there" and \
+            first_name.lower() not in body[:80].lower():
+        return "приветствие не по имени адресата"
+    sign = re.sub(r"\s+", "", MY_SIGNATURE or "").lower()
+    if sign and sign not in re.sub(r"\s+", "", body[-200:]).lower():
+        return "нет подписи в конце"
+    allowed = {_norm_url(u) for u in allowed_urls if u}
+    foreign = [u for u in _URL.findall(body) if _norm_url(u) not in allowed]
+    if foreign:
+        return f"посторонняя ссылка в тексте ({len(foreign)})"
+    return ""
+
+
+def _letter_or_empty(text: str, first_name: str, allowed_urls=()) -> str:
+    """Текст модели, если его можно отправлять; иначе '' — сработает шаблон."""
+    if not text:
+        return ""
+    why = _vet_letter(text, first_name, allowed_urls)
+    if why:
+        # Сам текст не печатаем: в нём может быть что угодно из вакансии.
+        print(f"   ⚠️ Текст модели отклонён ({why}) — беру шаблон")
+        return ""
+    return text
+
+
 def _ask_claude(prompt: str, max_tokens: int) -> str:
     """Возвращает текст от Claude или '' при любой ошибке (сработает шаблон)."""
     try:
@@ -304,7 +373,8 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - recruite
 - Mention that the resume is attached.
 - End with a polite call to discuss.
 - Sign off as {MY_SIGNATURE}."""
-    text = _ask_claude(prompt, 2000)
+    text = _letter_or_empty(_ask_claude(prompt, 2000), first_name,
+                            (job_url, MY_LINKEDIN_URL))
     if not text:
         text = FULL_MESSAGE_TEMPLATE.format(
             first_name=first_name, job_title=job_title or "this",
@@ -343,7 +413,8 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''} - {who}.
 - Include the job link exactly as: {job_url}
 - Include the LinkedIn profile exactly as: {MY_LINKEDIN_URL}
 - Sign off as {MY_SIGNATURE}."""
-    text = _ask_claude(prompt, 2000)
+    text = _letter_or_empty(_ask_claude(prompt, 2000), first_name,
+                            (job_url, MY_LINKEDIN_URL))
     if not text:
         return REFERRAL_MESSAGE_TEMPLATE.format(
             first_name=first_name, company_part=_company_part(company),
@@ -397,7 +468,8 @@ RECIPIENT: {first_name}{f' ({contact_role})' if contact_role else ''}.
 - Keep it easy to reply to.
 - Sign off as {MY_SIGNATURE}."""
 
-    text = _ask_claude(prompt, 2000)
+    text = _letter_or_empty(_ask_claude(prompt, 2000), first_name,
+                            (job_url, MY_LINKEDIN_URL))
     if not text:
         request = ("Would you be open to referring me internally or passing my "
                    "profile to the hiring team?"
