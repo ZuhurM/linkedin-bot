@@ -939,6 +939,52 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.get_today_count(), 0)         # закрытие — не письмо
 
 
+class DataBackup(unittest.TestCase):
+    """backup_data_files: копия log.csv/jobs_state.json в начале каждого прогона.
+
+    Единственная копия всей истории обращений живёт на одном компьютере
+    (в git log.csv/jobs_state.json не идут), а бот сам же их переписывает
+    каждый прогон — без локального бэкапа повреждение файла необратимо.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self._log, self._state, self._backups = (
+            logger.LOG_FILE, logger.JOBS_STATE_FILE, logger.BACKUPS_DIR)
+        logger.LOG_FILE = os.path.join(self.dir, "log.csv")
+        logger.JOBS_STATE_FILE = os.path.join(self.dir, "jobs_state.json")
+        logger.BACKUPS_DIR = os.path.join(self.dir, "backups")
+        Path(logger.LOG_FILE).write_text("date,x\n2026-01-01,1\n")
+        Path(logger.JOBS_STATE_FILE).write_text("{}")
+
+    def tearDown(self):
+        logger.LOG_FILE, logger.JOBS_STATE_FILE, logger.BACKUPS_DIR = (
+            self._log, self._state, self._backups)
+        shutil.rmtree(self.dir)
+
+    def test_copies_both_files(self):
+        logger.backup_data_files()
+        names = os.listdir(logger.BACKUPS_DIR)
+        self.assertTrue(any(n.endswith("_log.csv") for n in names))
+        self.assertTrue(any(n.endswith("_jobs_state.json") for n in names))
+
+    def test_old_copies_are_pruned_per_file(self):
+        base = datetime(2026, 1, 1, 10, 0, 0)
+        for i in range(logger.BACKUPS_KEEP + 6):
+            with mock.patch.object(logger, "datetime") as dt:
+                dt.now.return_value = base + timedelta(minutes=i)
+                logger.backup_data_files()
+        names = os.listdir(logger.BACKUPS_DIR)
+        self.assertEqual(sum(n.endswith("_log.csv") for n in names), logger.BACKUPS_KEEP)
+        self.assertEqual(sum(n.endswith("_jobs_state.json") for n in names), logger.BACKUPS_KEEP)
+
+    def test_missing_source_files_do_not_raise(self):
+        os.remove(logger.LOG_FILE)
+        os.remove(logger.JOBS_STATE_FILE)
+        logger.backup_data_files()                  # не должно бросить исключение
+        self.assertFalse(os.path.exists(logger.BACKUPS_DIR) and os.listdir(logger.BACKUPS_DIR))
+
+
 class RunLog(unittest.TestCase):
     def test_crash_traceback_lands_in_run_log(self):
         # фоновый прогон пишет терминал в никуда — причина падения должна

@@ -55,7 +55,7 @@ from logger import (init_log, write_log, get_today_count, get_messaged_urls,
                     get_connects_last_week, print_summary, get_final_failure_urls,
                     get_unconfirmed_connect_records, get_delivered_letters, get_replies,
                     load_jobs_state, mark_job, skip_job_reason, get_job_fit, set_job_fit,
-                    rejected_repeats, is_rejected_repeat)
+                    rejected_repeats, is_rejected_repeat, backup_data_files)
 
 
 def job_status(page, job_url: str, title: str, company: str,
@@ -740,6 +740,7 @@ def main():
         print("✋ Бот уже запущен (bot.lock занят) — второй экземпляр не стартую.")
         return
     print(f"📝 Вывод прогона пишется в {_start_run_log()}")
+    backup_data_files()
 
     hour = datetime.now().hour
     if not (WORK_HOURS_START <= hour < WORK_HOURS_END):

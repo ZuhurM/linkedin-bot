@@ -11,6 +11,36 @@ from config import LOG_FILE
 # логе открывалась в 5 разных дней — и упирался в «всем уже писали».
 JOBS_STATE_FILE = str(Path(LOG_FILE).with_name("jobs_state.json"))
 
+# Локальный бэкап log.csv и jobs_state.json: вся история обращений живёт
+# только на этом компьютере (в git они не попадают — личные данные), а бот
+# сам же их и переписывает каждый прогон. BACKUPS_KEEP — копий на файл;
+# больше — старые удаляются, чтобы папка не росла бесконечно.
+BACKUPS_DIR = str(Path(LOG_FILE).with_name("backups"))
+BACKUPS_KEEP = 14
+
+
+def backup_data_files() -> None:
+    """Копирует log.csv и jobs_state.json в backups/ с меткой времени.
+
+    Сбой бэкапа не должен останавливать прогон: это страховка, а не защита
+    от отправки не тому (как do_not_contact.txt), поэтому ошибка только
+    печатается.
+    """
+    try:
+        os.makedirs(BACKUPS_DIR, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        for src in (LOG_FILE, JOBS_STATE_FILE):
+            if not os.path.exists(src):
+                continue
+            name = os.path.basename(src)
+            shutil.copy2(src, os.path.join(BACKUPS_DIR, f"{stamp}_{name}"))
+            # подчистка — раздельно по каждому файлу, по времени в имени
+            old = sorted(Path(BACKUPS_DIR).glob(f"*_{name}"))
+            for p in old[:-BACKUPS_KEEP]:
+                p.unlink()
+    except Exception as e:
+        print(f"   ⚠️ Бэкап log.csv/jobs_state.json не удался: {str(e)[:100]}")
+
 # Причины отказа, после которых повторять обращение бессмысленно: они про
 # сам профиль, а не про сбой. Таймауты и «нет поля ввода» сюда не входят —
 # им положена ещё одна попытка (писать можно станет после принятия).
