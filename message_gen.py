@@ -311,6 +311,27 @@ RULES = """RULES:
 - Warm and professional. No hype, no buzzword stuffing, no emoji, no markdown.
 - Output ONLY the message text, with no preamble or commentary.
 
+STYLE (write like a person, not a language model; based on the humanizer
+skill's list of AI-writing tells):
+- After the greeting, start with why you are writing. No filler openers such
+  as "I hope you're doing well", "I hope this message finds you well" or
+  "I wanted to reach out".
+- State points directly. No "not just X, but Y", "it's not X, it's Y" or
+  "X rather than Y" contrasts, no rhetorical questions, no one-line dramatic
+  closers, no staged run-ups ("Here's why", "Honestly", "The thing is").
+- No em dashes or en dashes. Use a comma, a period or parentheses instead.
+- Avoid these words: resonate, align with, delve, crucial, pivotal, robust,
+  vibrant, showcase, testament, underscore, highlight (verb), landscape,
+  tapestry, intricate, meticulous, enhance, leverage, additionally, key
+  (adjective), valuable, passionate, thrilled, excited to, seamless, dynamic.
+- No sales language or inflated significance: no "exciting opportunity",
+  "perfect fit", "cutting-edge", "renowned", "game-changer".
+- Do not group things in threes for rhythm; list only what is really there.
+- Use plain verbs (is, are, has, built, ran) instead of "serves as", "stands
+  as", "boasts", and no "-ing" tails that add significance (", ensuring...",
+  ", highlighting...").
+- Vary sentence length. Straight quotes only.
+
 TRUTHFULNESS (critical - these messages are sent to real people under the
 candidate's real name, and will be checked in an interview):
 - The BACKGROUND section is the ONLY source of facts about the candidate.

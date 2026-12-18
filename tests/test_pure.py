@@ -1231,6 +1231,22 @@ class LetterVetting(unittest.TestCase):
         # причина печатается, текст модели — нет
         self.assertNotIn("can't write", out)
 
+    def test_style_rules_reach_every_letter_prompt(self):
+        # правила humanizer — в промпте каждого вида письма
+        prompts = []
+        def capture(**kw):
+            prompts.append(kw["messages"][0]["content"])
+            raise RuntimeError("стоп")   # дальше не нужно: сработает шаблон
+        with mock.patch.object(self.mg.client.messages, "create", side_effect=capture), \
+             mock.patch("sys.stdout", new=__import__("io").StringIO()):
+            self.mg.generate_message("BA", "Acme", "Jane Roe", job_url=self.JOB)
+            self.mg.generate_referral_message("Jane Roe", "Acme", self.JOB)
+            self.mg.generate_followup_message("Jane Roe", "Acme", job_url=self.JOB)
+        self.assertEqual(len(prompts), 3)
+        for prompt in prompts:
+            self.assertIn("No em dashes", prompt)
+            self.assertIn("I hope you're doing well", prompt)   # как пример запрета
+
     def test_good_text_is_sent_as_written(self):
         good = self.letter(body=self.BODY + f"\n\n{self.JOB}")
         text, out = self.generate(good)
