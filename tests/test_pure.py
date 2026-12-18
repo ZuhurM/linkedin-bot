@@ -928,6 +928,98 @@ class LogAndState(unittest.TestCase):
         self.assertEqual(logger.get_today_count(), 0)                # доставленным не считается
         self.assertNotIn(person["recruiter_url"], logger.get_final_failure_urls())
 
+    def _person(self, slug, kind="referral", direction="ba"):
+        return {"company": "Acme", "title": "Business Analyst",
+                "url": "https://x/jobs/view/1/", "recruiter_name": slug.title(),
+                "contact_type": kind, "direction": direction,
+                "recruiter_url": f"https://www.linkedin.com/in/{slug}/"}
+
+    def test_outcome_is_recorded_without_touching_counters(self):
+        logger.init_log()
+        logger.write_log(self._person("rec", "recruiter"), "letter", True, "ok", "message")
+        logger.write_log(self._person("waiting", "hr"), "letter", True, "ok", "connect")
+        before = (logger.get_today_count(), logger.get_messaged_urls(),
+                  logger.get_pending_connect_urls(), len(logger.get_pending_connect_records()),
+                  logger.get_replies(), logger.get_final_failure_urls(),
+                  logger.get_closed_urls(), list(logger.get_delivered_letters()))
+        # по адресу профиля, по слагу, русским названием этапа
+        rec = logger.record_outcome("https://www.linkedin.com/in/rec/?trk=x", "interview", "HR-скрининг")
+        self.assertEqual(rec["company"], "Acme")
+        logger.record_outcome("rec", "оффер")
+        after = (logger.get_today_count(), logger.get_messaged_urls(),
+                 logger.get_pending_connect_urls(), len(logger.get_pending_connect_records()),
+                 logger.get_replies(), logger.get_final_failure_urls(),
+                 logger.get_closed_urls(), list(logger.get_delivered_letters()))
+        self.assertEqual(before, after)
+        self.assertEqual(logger.get_outcomes(),
+                         {"https://www.linkedin.com/in/rec/": {"interview", "offer"}})
+
+    def test_outcome_needs_a_known_person_and_stage(self):
+        logger.init_log()
+        logger.write_log(self._person("rec", "recruiter"), "letter", True, "ok", "message")
+        with self.assertRaises(ValueError):
+            logger.record_outcome("nobody-here", "interview")
+        with self.assertRaises(ValueError):
+            logger.record_outcome("rec", "hired-maybe")
+        self.assertEqual(logger.get_outcomes(), {})
+
+    def test_outcome_funnel_by_direction_and_type(self):
+        logger.init_log()
+        people = [("a", "recruiter", "ba"), ("b", "referral", "ba"), ("c", "referral", "ba"),
+                  ("d", "hr", "pm")]
+        for slug, kind, direction in people:
+            logger.write_log(self._person(slug, kind, direction), "letter", True, "ok", "message")
+        logger.write_log(self._person("b"), "Peer: sure", True, "ответ", "reply")
+        logger.record_outcome("b", "call")
+        logger.record_outcome("b", "interview")     # человек считается по высшему этапу
+        logger.record_outcome("c", "interview")     # созвон пропущен — всё равно дошёл
+        logger.record_outcome("c", "rejected")
+        logger.record_outcome("d", "call")
+        st = logger.outcome_stats()
+        # (подпись, писем, ответили или дошли дальше, созвон+, интервью+, оффер)
+        by_dir = {row[0]: row[1:] for row in st["by_direction"]}
+        self.assertEqual(by_dir["ba"], (3, 2, 2, 2, 0))
+        self.assertEqual(by_dir["pm"], (1, 1, 1, 0, 0))
+        by_type = {row[0]: row[1:] for row in st["by_type"]}
+        self.assertEqual(by_type["коллеги"], (2, 2, 2, 2, 0))
+        self.assertEqual(by_type["рекрутеры вакансий"], (1, 0, 0, 0, 0))
+        self.assertEqual(st["rejected"], 1)
+        self.assertEqual(st["total"], {"call": 3, "interview": 2, "offer": 0})
+
+    def test_funnel_guesses_direction_of_old_letters(self):
+        # у старых строк журнала направления нет — как в дожиме, по названию
+        logger.init_log()
+        old = dict(self._person("old"), direction="", title="Senior Project Manager")
+        logger.write_log(old, "letter", True, "ok", "message")
+        by_dir = {row[0]: row[1] for row in logger.outcome_stats()["by_direction"]}
+        self.assertEqual(by_dir, {"pm": 1})
+
+    def test_outcome_command_and_summary(self):
+        import io
+        import contextlib
+        import outcome
+        logger.init_log()
+        logger.write_log(self._person("rec", "recruiter"), "letter", True, "ok", "message")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(outcome.main(["rec", "интервью", "первый", "раунд"]), 0)
+        self.assertIn("интервью", out.getvalue())
+        self.assertEqual(logger.get_outcomes()["https://www.linkedin.com/in/rec/"], {"interview"})
+        # ошибка — код 1 и понятная причина, журнал не тронут
+        err = io.StringIO()
+        with contextlib.redirect_stdout(err), contextlib.redirect_stderr(err):
+            self.assertEqual(outcome.main(["nobody-here", "offer"]), 1)
+            self.assertEqual(outcome.main([]), 1)
+        self.assertIn("нет человека", err.getvalue())
+        # воронка — и по команде, и в сводке прогона
+        stats = io.StringIO()
+        with contextlib.redirect_stdout(stats):
+            self.assertEqual(outcome.main(["--stats"]), 0)
+            logger.print_summary()
+        text = stats.getvalue()
+        self.assertIn("интервью 1", text)
+        self.assertIn("рекрутеры вакансий", text)
+
     def test_jobs_state(self):
         logger.mark_job("https://x/jobs/view/1/", "done", "BA", "Acme")
         logger.mark_job("https://x/jobs/view/2/", "no_contacts", "BA", "Beta")

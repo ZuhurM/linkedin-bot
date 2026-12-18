@@ -1,4 +1,5 @@
 import csv
+import re
 import json
 import os
 import shutil
@@ -138,6 +139,10 @@ def write_log(job: dict, message: str, status: bool, reason: str = "", action: s
     elif action == "talk":
         # После письма бота в переписке есть твоё сообщение: разговор шёл.
         human_status = "💬 Был разговор"
+    elif action.startswith("outcome_"):
+        # Отметка владельца о результате (см. record_outcome): ничего не
+        # отправляли, ни один счётчик эту строку не читает.
+        human_status = f"🎯 Результат: {OUTCOME_STAGES.get(action[8:], action[8:])}"
     elif not status:
         human_status = "❌ Ошибка"
     elif delivered:
@@ -255,7 +260,28 @@ def print_summary():
               + (f" — {parts}" if parts else ""))
         if stats["talked"]:
             print(f"   Был разговор без видимого ответа: {stats['talked']}")
+    if get_outcomes():
+        print_outcomes()
     print(f"   Лог сохранён в: {LOG_FILE}")
+
+
+def print_outcomes():
+    """Воронка «письмо → ответ → созвон → интервью → оффер» (см. outcome_stats)."""
+    st = outcome_stats()
+    t = st["total"]
+    print(f"   Результаты писем: созвон {t['call']}, интервью {t['interview']}, "
+          f"оффер {t['offer']}, отказ {st['rejected']}")
+    try:
+        import config as _cfg
+        roles = {k: v.get("role", k) for k, v in getattr(_cfg, "DIRECTIONS", {}).items()}
+    except Exception:
+        roles = {}
+    for title, rows, name in (("по направлениям", st["by_direction"],
+                               lambda d: roles.get(d, d) or "направление не записано"),
+                              ("по типу контакта", st["by_type"], lambda label: label)):
+        print(f"   Воронка {title} (письма → ответ → созвон → интервью → оффер):")
+        for label, *nums in rows:
+            print(f"      {name(label)}: " + " → ".join(map(str, nums)))
 
 def get_delivered_letters() -> dict:
     """{url: запись} по людям, которым письмо доставлено, — первое письмо каждому.
@@ -601,6 +627,114 @@ def rejected_repeats(state: dict, fit_rev=None) -> set:
 
 def is_rejected_repeat(job: dict, repeats: set) -> bool:
     return _job_key(job.get("title"), job.get("company")) in repeats
+
+
+# Результат за письмом, который отмечает владелец (outcome.py): бот видит
+# ответы, но не созвоны и интервью. Этапы по возрастанию; отказ — отдельно.
+OUTCOME_STAGES = {"call": "созвон", "interview": "интервью", "offer": "оффер",
+                  "rejected": "отказ"}
+_OUTCOME_RANK = {"call": 1, "interview": 2, "offer": 3}
+_OUTCOME_ALIASES = {v: k for k, v in OUTCOME_STAGES.items()}
+
+
+def _slug(url_or_slug: str) -> str:
+    """Слаг профиля из адреса или сам слаг: «.../in/jane-roe/?trk=x» → «jane-roe»."""
+    text = (url_or_slug or "").strip()
+    m = re.search(r"/in/([^/?#]+)", text)
+    return (m.group(1) if m else text.strip("/")).lower()
+
+
+def record_outcome(who: str, stage: str, note: str = "") -> dict:
+    """Отмечает в журнале результат по человеку: созвон, интервью, оффер, отказ.
+
+    who — адрес профиля или слаг; человек должен уже быть в журнале.
+    Данные о вакансии, компании и направлении берутся из его письма, чтобы
+    сводка могла считать, какое направление и тип контакта ведут к работе.
+    """
+    key = _OUTCOME_ALIASES.get((stage or "").strip().lower(), (stage or "").strip().lower())
+    if key not in OUTCOME_STAGES:
+        raise ValueError(f"неизвестный этап «{stage}»: "
+                         f"{', '.join(f'{k} ({v})' for k, v in OUTCOME_STAGES.items())}")
+    slug = _slug(who)
+    letter = last = None
+    extra = {}
+    if slug and os.path.exists(LOG_FILE):
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if _slug(row.get("recruiter_url", "")) != slug:
+                    continue
+                for field in ("contact_type", "direction"):
+                    if row.get(field):
+                        extra.setdefault(field, row[field])
+                last = row
+                if (row.get("status") or "").startswith("✅"):
+                    letter = row
+    # письмо важнее приглашения: в нём вакансия, о которой писали
+    best = letter or last
+    if best is None:
+        raise ValueError(f"в журнале нет человека «{who}»")
+    job = {"company": best.get("company", "—"), "title": best.get("job_title", "—"),
+           "url": best.get("job_url", "—"), "location": best.get("location", "—"),
+           "recruiter_name": best.get("recruiter", "—"),
+           "recruiter_url": best.get("recruiter_url", "—"),
+           "contact_type": extra.get("contact_type", ""),
+           "direction": extra.get("direction", "")}
+    write_log(job, note, True, f"Результат: {OUTCOME_STAGES[key]}", f"outcome_{key}")
+    return job
+
+
+def get_outcomes() -> dict:
+    """{url: {этапы}} — все отмеченные результаты по людям."""
+    out = {}
+    if not os.path.exists(LOG_FILE):
+        return out
+    with open(LOG_FILE, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            action = row.get("action") or ""
+            url = row.get("recruiter_url", "")
+            if action.startswith("outcome_") and url and url != "—":
+                out.setdefault(url, set()).add(action[8:])
+    return out
+
+
+def outcome_stats() -> dict:
+    """Воронка по письмам: от письма до оффера, по направлениям и типам контакта.
+
+    Строки — (подпись, писем, ответили или дошли дальше, созвон и дальше,
+    интервью и дальше, оффер). Человек считается по высшему этапу: интервью
+    без отмеченного созвона всё равно прошло созвон. Учитываются только
+    люди, которым доставлено письмо.
+    """
+    letters, replies, outcomes = get_delivered_letters(), get_replies(), get_outcomes()
+    answered = {u for u, r in replies.items() if r["kind"] == "reply"}
+    # У старых строк журнала направления нет — как в дожиме, по названию вакансии.
+    try:
+        from config import direction_of
+    except ImportError:
+        direction_of = lambda title: ""   # noqa: E731
+    for r in letters.values():
+        if not r["direction"]:
+            r["direction"] = direction_of(r.get("job_title", "")) or ""
+
+    def row(label, urls):
+        tops = [max((_OUTCOME_RANK.get(s, 0) for s in outcomes.get(u, ())), default=0)
+                for u in urls]
+        reached = sum(1 for u in urls if u in answered or outcomes.get(u))
+        return (label, len(urls), reached, sum(t >= 1 for t in tops),
+                sum(t >= 2 for t in tops), sum(t >= 3 for t in tops))
+
+    directions = sorted({r["direction"] or "" for r in letters.values()}, key=lambda d: (d == "", d))
+    by_direction = [row(d, [u for u, r in letters.items() if (r["direction"] or "") == d])
+                    for d in directions]
+    by_type = []
+    for key, label in CONTACT_LABELS:
+        urls = [u for u, r in letters.items() if (r["contact_type"] or "") == key]
+        if urls:
+            by_type.append(row(label, urls))
+    total = row("", list(letters))
+    return {"by_direction": by_direction, "by_type": by_type,
+            "rejected": sum(1 for u in letters if "rejected" in outcomes.get(u, ())),
+            "total": {"call": total[3], "interview": total[4], "offer": total[5]}}
 
 
 def get_closed_urls() -> set:

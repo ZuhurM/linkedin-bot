@@ -18,6 +18,7 @@
 - Тесты: `venv/bin/python -m unittest discover -s tests` (сети не трогают).
 - Сухой прогон без отправки: `venv/bin/python dry_run.py N`.
 - Боевой прогон: `venv/bin/python -u main.py`; вывод дублируется в `runs/`.
+- Результат за письмом (созвон, интервью, оффер, отказ): `venv/bin/python outcome.py`.
 - Git — только полным путём: `/Library/Developer/CommandLineTools/usr/bin/git`,
   буквально в команде, без переменных: хук перед `git commit` гоняет тесты и
   видит команду только как текст.
