@@ -139,6 +139,11 @@ def clean_full_name(raw: str) -> str:
     return " ".join(words)
 
 
+# Титулы, которые ставят перед именем в профиле; именем они не являются.
+_NAME_TITLES = {"dr", "eng", "engr", "mr", "mrs", "ms", "miss", "prof", "sir",
+                "capt", "sheikh", "shaikh", "h.e"}
+
+
 def first_name_of(full_name: str) -> str:
     """Достаёт имя из строки поиска LinkedIn.
 
@@ -152,6 +157,9 @@ def first_name_of(full_name: str) -> str:
     # обрезаем по разделителям, с которых начинается «мусорный хвост»
     text = re.split(r"[•|·]|\d(?:st|nd|rd|th)", text)[0]
     words = [w for w in text.split() if w]
+    # Титул перед именем: «Dr. Ahmed Saleh» давал «Hi Dr», «Eng. Omar» — «Hi Eng».
+    while len(words) > 1 and words[0].strip(",.:;").lower() in _NAME_TITLES:
+        words = words[1:]
     if not words:
         return "there"
     name = words[0].strip(",.:;")

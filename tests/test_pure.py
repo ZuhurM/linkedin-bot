@@ -595,6 +595,14 @@ class Names(unittest.TestCase):
     def test_first_name(self):
         self.assertEqual(first_name_of("Charlotte Brown Charlotte Brown - 2nd"), "Charlotte")
         self.assertEqual(first_name_of(""), "there")
+        # титул перед именем — не имя
+        self.assertEqual(first_name_of("Dr. Ahmed Saleh"), "Ahmed")
+        self.assertEqual(first_name_of("Eng. Omar Said"), "Omar")
+        self.assertEqual(first_name_of("ENGR Sara Malik • 2nd"), "Sara")
+        self.assertEqual(first_name_of("Prof Dr Lina Haddad"), "Lina")
+        # одно слово-титул без имени — не выбрасываем всё
+        self.assertEqual(first_name_of("Doctor"), "Doctor")
+        self.assertEqual(first_name_of("Drew Parker"), "Drew")
 
 
 class Direction(unittest.TestCase):
