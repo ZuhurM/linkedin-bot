@@ -3,16 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Харнесс linkedin-bot: skills, MCP, субагенты</title>
+<title>Харнесс linkedin-bot: что реально работает на проект</title>
 <style>
-  :root { --fg:#1d1d1f; --muted:#6e6e73; --line:#e3e3e8; --bg:#fff; --soft:#f6f6f8;
-          --yes:#1a7f37; --part:#9a6700; --no:#8c8c93; }
+  :root { --fg:#1d1d1f; --muted:#6e6e73; --line:#e3e3e8; --bg:#fff; --soft:#f6f6f8; }
   @media (prefers-color-scheme: dark) {
-    :root { --fg:#ececf0; --muted:#a1a1a8; --line:#33333a; --bg:#151518; --soft:#1e1e23;
-            --yes:#4ac26b; --part:#d4a72c; --no:#8c8c93; }
+    :root { --fg:#ececf0; --muted:#a1a1a8; --line:#33333a; --bg:#151518; --soft:#1e1e23; }
   }
   body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-         color:var(--fg); background:var(--bg); max-width: 980px; margin: 40px auto; padding: 0 20px; }
+         color:var(--fg); background:var(--bg); max-width: 960px; margin: 40px auto; padding: 0 20px; }
   h1 { font-size: 26px; margin-bottom: 4px; }
   h2 { font-size: 19px; margin-top: 40px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
   p.lead { color: var(--muted); margin-top: 0; }
@@ -20,9 +18,6 @@
   th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   th { font-size: 13px; color: var(--muted); font-weight: 600; }
   td:first-child { white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: 13.5px; }
-  .tag { display:inline-block; font-size:12px; font-weight:600; padding:1px 7px; border-radius:10px;
-         border:1px solid currentColor; white-space:nowrap; }
-  .yes { color: var(--yes); } .part { color: var(--part); } .no { color: var(--no); }
   .box { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
   code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; background: var(--soft);
          padding: 1px 4px; border-radius: 4px; }
@@ -32,196 +27,117 @@
 <body>
 
 <h1>Харнесс linkedin-bot</h1>
-<p class="lead">Какие skills, MCP-серверы и субагенты есть у Claude Code в этом проекте, что каждый
-делает и используется ли он на самом деле. Состояние на 18.12.2026.</p>
+<p class="lead">Что из инструментов Claude Code реально работает на этот проект: что делает и зачем.
+Неиспользуемые skills, MCP-серверы и субагенты сюда не входят. Состояние на 18.12.2026.</p>
 
 <div class="box">
-  <p><b>Коротко.</b> В самом репозитории нет ни своих skills (<code>.claude/skills/</code>), ни
-  MCP-конфигурации (<code>.mcp.json</code>), ни своих субагентов (<code>.claude/agents/</code>).
-  Есть только локальные настройки <code>.claude/settings.local.json</code>: разрешения на команды и
-  один хук. Этот файл в git не попадает (глобальный gitignore владельца). Всё остальное ниже приходит
-  не из репозитория, а из окружения: из Claude Code, из папки skills владельца и из подключений
-  аккаунта claude.ai.</p>
-  <p>Из всего списка в работе над проектом реально применялись два skills:
-  <b>humanizer</b> (его правила перенесены в промпт писем) и <b>writing-for-agents</b> (по нему
-  проверен <code>CLAUDE.md</code>). MCP-серверы и субагенты не использовались.</p>
+  <p><b>Коротко.</b> Работу агента над проектом задают три вещи: памятка <code>CLAUDE.md</code>,
+  плагин <b>superpowers</b> (включён для проекта в <code>.claude/settings.json</code>) и хук,
+  который гоняет тесты перед каждым коммитом. Из прочих skills применены <b>humanizer</b> (его
+  правила в промпте писем), <b>writing-for-agents</b> (по нему проверен <code>CLAUDE.md</code>) и
+  <b>update-config</b> (настройка плагина). MCP-серверы в проекте не используются.</p>
 </div>
 
-<span class="tag yes">используется</span> <span class="note">применяется в проекте</span> &nbsp;
-<span class="tag part">частично</span> <span class="note">применён один раз или косвенно</span> &nbsp;
-<span class="tag no">не используется</span> <span class="note">доступен, но в проекте не нужен</span>
-
-<h2>Что лежит в репозитории</h2>
+<h2>Настройки в репозитории</h2>
 <table>
   <tr><th>Файл</th><th>Что делает</th><th>Зачем</th></tr>
   <tr><td>CLAUDE.md</td>
       <td>Памятка для агента: карта файлов, команды, секреты, правила аккаунта LinkedIn, порядок
-          прогона, правила разработки.</td>
-      <td>Каждая новая сессия Claude Code читает её первой и не повторяет ошибок, за которые
-          аккаунт уже ограничивали.</td></tr>
-  <tr><td>.claude/settings.local.json<br><span class="note">(локально, не в git)</span></td>
+          прогона, разработка, какой skill superpowers когда применять.</td>
+      <td>Каждая новая сессия читает её первой и не повторяет ошибок, за которые аккаунт уже
+          ограничивали.</td></tr>
+  <tr><td>.claude/settings.json</td>
+      <td>Включает плагин <code>superpowers@anthropic-plugin-directory</code> для проекта.</td>
+      <td>Кто откроет проект в Claude Code, получит предложение поставить и включить плагин:
+          порядок отладки, тестов и ревью одинаков в каждой сессии.</td></tr>
+  <tr><td>.claude/settings.local.json<br><span class="note">(только локально)</span></td>
       <td>Разрешения на частые команды и хук <code>PreToolUse</code>: перед любым
-          <code>git commit</code> гоняет все тесты и запрещает коммит, если они падают.</td>
-      <td>Страховка: ни одно исправление не уходит в историю с красными тестами. 18.12 хук
-          не срабатывал на вызов git полным путём; условие исправлено.</td></tr>
-  <tr><td>harness.html</td><td>Этот файл.</td><td>Чтобы было видно, что из инструментов агента
-          реально работает на проект.</td></tr>
+          <code>git commit</code> запускает все тесты и запрещает коммит, если они падают.</td>
+      <td>Ни одно исправление не уходит в историю с красными тестами. Файл в git не попадает
+          (глобальный gitignore владельца).</td></tr>
+  <tr><td>harness.html</td><td>Эта страница.</td>
+      <td>Видно, что из инструментов агента реально работает на проект.</td></tr>
+</table>
+
+<h2>Плагин superpowers</h2>
+<p class="note">Набор skills для дисциплины разработки (github.com/obra/superpowers, версия 7.1.0).
+При старте каждой сессии хук плагина загружает <code>using-superpowers</code>: правило проверять,
+нет ли подходящего skill, до любого действия. Какие skills плагина когда применять, задаёт раздел
+«Superpowers» в <code>CLAUDE.md</code>; его правила важнее правил плагина.</p>
+<table>
+  <tr><th>Skill</th><th>Что делает</th><th>Когда в этом проекте</th></tr>
+  <tr><td>systematic-debugging</td>
+      <td>Сначала найти причину (воспроизвести, сузить, проверить гипотезу), потом править.</td>
+      <td>Баг, падающий тест, странная строка в логе прогона: до любой правки.</td></tr>
+  <tr><td>test-driven-development</td>
+      <td>Тест пишется до кода и должен сначала упасть.</td>
+      <td>Каждое исправление и новая функция. Совпадает с правилом «на каждое исправление —
+          тест».</td></tr>
+  <tr><td>brainstorming</td>
+      <td>Обсуждение замысла с человеком до кода: цель, варианты, ограничения.</td>
+      <td>Изменение поведения бота: лимиты, тексты писем, выбор адресатов. Решает владелец.</td></tr>
+  <tr><td>writing-plans</td><td>Пошаговый план для многошаговой задачи.</td>
+      <td>Крупные переделки после обсуждения.</td></tr>
+  <tr><td>verification-before-completion</td>
+      <td>Прежде чем сказать «готово», запустить проверку и показать её вывод.</td>
+      <td>Перед каждым коммитом и отчётом: тесты запущены, результат приведён.</td></tr>
+  <tr><td>requesting-code-review</td>
+      <td>Отдаёт изменения на проверку отдельному субагенту-ревьюеру с чистым контекстом.</td>
+      <td>Перед <code>git push</code>. Ошибка в <code>linkedin_sender.py</code> стоит письма не
+          тому человеку, поэтому второй взгляд нужен до публикации.</td></tr>
+  <tr><td>receiving-code-review</td>
+      <td>Разбирает замечания ревью: проверяет каждое, а не принимает на веру.</td>
+      <td>После ревью перед пушем.</td></tr>
+</table>
+<p class="note">Остальные skills плагина (параллельные субагенты, работа в git worktree, выполнение
+планов субагентами) по <code>CLAUDE.md</code> применяются только по просьбе владельца.</p>
+
+<h2>Другие skills, применённые в проекте</h2>
+<table>
+  <tr><th>Skill</th><th>Что делает</th><th>Как применён</th></tr>
+  <tr><td>humanizer</td>
+      <td>Убирает из текста приметы ответа модели: контрасты «не X, а Y», длинные тире,
+          слова-маркеры, рекламные обороты, дежурные фразы.</td>
+      <td>Письма пишет бот через Claude API и вызвать skill не может, поэтому правила перенесены в
+          блок <code>STYLE</code> промпта писем (<code>message_gen.RULES</code>). До этого
+          дежурное начало было в 57% доставленных писем, длинное тире в 12%.</td></tr>
+  <tr><td>writing-for-agents</td>
+      <td>Правила для документов, которые читает агент: проверяемые условия шагов, указатели на
+          внешние файлы, без повторов и устаревших строк.</td>
+      <td>По нему проверен и исправлен <code>CLAUDE.md</code>. Применять при каждой его
+          правке.</td></tr>
+  <tr><td>update-config</td>
+      <td>Правит настройки Claude Code: плагины, хуки, разрешения.</td>
+      <td>Проверка и закрепление плагина в <code>.claude/settings.json</code>.</td></tr>
+</table>
+
+<h2>Субагенты</h2>
+<table>
+  <tr><th>Субагент</th><th>Что делает</th><th>Зачем</th></tr>
+  <tr><td>ревьюер superpowers</td>
+      <td>Запускается из <code>requesting-code-review</code>, получает только изменения и
+          требования, без истории сессии.</td>
+      <td>Независимая проверка кода перед пушем. Других субагентов проект не использует.</td></tr>
 </table>
 
 <h2>Из чего состоит сам бот</h2>
-<p class="note">Это не инструменты Claude Code, а то, чем бот пользуется во время прогона. Приведено
-для полноты: именно здесь «Claude» и «Playwright» работают на проект.</p>
+<p class="note">Не инструменты агента, а то, чем бот пользуется во время прогона.</p>
 <table>
   <tr><th>Компонент</th><th>Что делает</th><th>Зачем</th></tr>
   <tr><td>anthropic (SDK)</td>
-      <td>Запросы к Claude API из <code>message_gen.py</code>: оценка соответствия вакансии,
-          ранжирование, тексты писем.</td>
-      <td>Письма пишутся под конкретную вакансию, а неподходящие вакансии отсеиваются до
-          обращения к людям.</td></tr>
+      <td>Запросы к Claude API из <code>message_gen.py</code>: оценка вакансии, ранжирование,
+          тексты писем.</td>
+      <td>Письма под конкретную вакансию; неподходящие вакансии отсеиваются до обращения к
+          людям.</td></tr>
   <tr><td>playwright (Python)</td>
-      <td>Управляет браузером Chromium из <code>linkedin_search.py</code> и
+      <td>Управляет браузером из <code>linkedin_search.py</code> и
           <code>linkedin_sender.py</code>.</td>
-      <td>Поиск вакансий, людей, отправка писем и приглашений. Каждое действие закрыто тестами
-          (чей чат, тот ли человек, лимиты).</td></tr>
-  <tr><td>Telegram Bot API</td><td>Итог прогона в Telegram (<code>telegram_notify.py</code>).</td>
+      <td>Поиск вакансий и людей, письма и приглашения. Каждое действие закрыто тестами.</td></tr>
+  <tr><td>Telegram Bot API</td><td>Итог прогона (<code>telegram_notify.py</code>).</td>
       <td>Владелец видит результат, не открывая терминал.</td></tr>
   <tr><td>Связка ключей macOS</td><td>Хранит ключ Anthropic (<code>keychain.py</code>).</td>
       <td>Ключа нет в файлах проекта.</td></tr>
 </table>
-
-<h2>Skills</h2>
-<p class="note">Skill — пакет инструкций, который Claude Code подгружает под задачу. Своих skills у
-репозитория нет; ниже — те, что доступны в окружении.</p>
-
-<h3>Установлены владельцем</h3>
-<table>
-  <tr><th>Skill</th><th>Статус</th><th>Что делает</th><th>Зачем / как применён</th></tr>
-  <tr><td>humanizer</td><td><span class="tag part">частично</span></td>
-      <td>Переписывает текст так, чтобы он не звучал как ответ модели: убирает контрасты «не X, а Y»,
-          длинные тире, слова-маркеры, рекламные обороты, дежурные фразы.</td>
-      <td>Письма пишет бот через Claude API, вызвать skill он не может. Поэтому правила skill
-          перенесены в блок <code>STYLE</code> промпта писем (<code>message_gen.RULES</code>). До
-          этого в доставленных письмах дежурное начало было в 57%, длинное тире в 12%.</td></tr>
-  <tr><td>writing-for-agents</td><td><span class="tag part">частично</span></td>
-      <td>Правила для документов, которые читает агент: условия выполнения шагов, указатели на
-          внешние файлы, без повторов и устаревших строк.</td>
-      <td>По нему 18.12 проверен и исправлен <code>CLAUDE.md</code>. Пригодится при каждой его
-          правке.</td></tr>
-  <tr><td>validate-data</td><td><span class="tag no">не используется</span></td>
-      <td>Проверяет анализ данных перед показом: методику, расчёты, выводы.</td>
-      <td>Подошёл бы для разбора статистики ответов из <code>log.csv</code>, когда писем станет
-          больше.</td></tr>
-  <tr><td>find-skills</td><td><span class="tag no">не используется</span></td>
-      <td>Ищет и ставит новые skills.</td><td>Нужен, только если появится задача без
-          подходящего skill.</td></tr>
-  <tr><td>handoff</td><td><span class="tag no">не используется</span></td>
-      <td>Сжимает разговор в документ для следующей сессии. Запускается только командой
-          <code>/handoff</code>.</td>
-      <td>Полезен в конце длинной сессии, чтобы новая продолжила с того же места.</td></tr>
-  <tr><td>i-have-adhd</td><td><span class="tag no">не используется</span></td>
-      <td>Меняет подачу ответов: сначала следующее действие, шаги по номерам, без отступлений.
-          Запускается только командой <code>/i-have-adhd</code>.</td>
-      <td>К боту не относится, это настройка общения.</td></tr>
-</table>
-
-<h3>Встроены в Claude Code</h3>
-<table>
-  <tr><th>Skill</th><th>Статус</th><th>Что делает</th><th>Зачем для проекта</th></tr>
-  <tr><td>code-review</td><td><span class="tag no">не используется</span></td>
-      <td>Ищет ошибки в текущих изменениях или PR.</td>
-      <td>Можно прогонять перед пушем правок в <code>linkedin_sender.py</code>, где ошибка
-          стоит письма не тому человеку.</td></tr>
-  <tr><td>security-review</td><td><span class="tag no">не используется</span></td>
-      <td>Проверяет изменения на уязвимости.</td>
-      <td>Репозиторий публичный: полезно перед правками, связанными с секретами.</td></tr>
-  <tr><td>simplify</td><td><span class="tag no">не используется</span></td>
-      <td>Упрощает изменённый код, ошибки не ищет.</td><td>По желанию.</td></tr>
-  <tr><td>run</td><td><span class="tag no">не используется</span></td>
-      <td>Запускает приложение, чтобы увидеть изменение вживую.</td>
-      <td>Для бота «вживую» значит заходить в LinkedIn, поэтому вместо него — сухой прогон по
-          правилам <code>CLAUDE.md</code>.</td></tr>
-  <tr><td>loop, schedule</td><td><span class="tag no">не используется</span></td>
-      <td>Повтор команды по интервалу; облачные задачи по расписанию.</td>
-      <td>Ежедневный прогон по расписанию не подходит: вход в LinkedIn делает человек, а прогон
-          должен идти под присмотром.</td></tr>
-  <tr><td>update-config,<br>fewer-permission-prompts</td><td><span class="tag no">не используется</span></td>
-      <td>Правят настройки Claude Code: разрешения, хуки, переменные.</td>
-      <td>Хук 18.12 поправлен вручную; этими skills удобно менять настройки дальше.</td></tr>
-  <tr><td>claude-api</td><td><span class="tag no">не используется</span></td>
-      <td>Справочник по Claude API: модели, параметры, цены.</td>
-      <td>Нужен при смене моделей в <code>message_gen.py</code>.</td></tr>
-  <tr><td>init</td><td><span class="tag no">не используется</span></td>
-      <td>Создаёт <code>CLAUDE.md</code> по коду.</td><td>Файл уже есть и ведётся вручную.</td></tr>
-  <tr><td>прочие</td><td><span class="tag no">не используется</span></td>
-      <td>Документы (Word, PDF, Excel, PowerPoint, Google Docs), браузер Chrome, управление
-          компьютером, глубокое исследование, виджеты, PR на GitHub (<code>/ship</code>,
-          <code>/steward</code>), политики одобрения.</td>
-      <td>К боту не относятся.</td></tr>
-</table>
-
-<h2>MCP-серверы</h2>
-<p class="note">MCP-сервер даёт агенту внешние инструменты. В репозитории их нет; все ниже подключены
-на уровне Claude Code или аккаунта claude.ai. Ни один в проекте не вызывался.</p>
-<table>
-  <tr><th>Сервер</th><th>Статус</th><th>Что делает</th><th>Почему не используется / когда пригодится</th></tr>
-  <tr><td>playwright</td><td><span class="tag no">не используется</span></td>
-      <td>Даёт агенту браузер: открывать страницы, кликать, читать.</td>
-      <td>Бот уже работает на той же библиотеке, но кодом под тестами. Ручные заходы агента в
-          LinkedIn — та активность, из-за которой аккаунт ограничивали, без лимитов и защит бота.
-          Безопаснее сохранять HTML страниц во время прогона и разбирать их офлайн.</td></tr>
-  <tr><td>context7</td><td><span class="tag no">не используется</span></td>
-      <td>Актуальная документация библиотек.</td>
-      <td>Правки опирались на API, которое уже есть в коде. Нужен при обновлении playwright или
-          anthropic: версии в <code>requirements.txt</code> не зафиксированы.</td></tr>
-  <tr><td>claude-platform docs</td><td><span class="tag no">не используется</span></td>
-      <td>Официальная документация Claude API.</td>
-      <td>Пригодится при выборе моделей для <code>message_gen.py</code>.</td></tr>
-  <tr><td>claude-artifacts</td><td><span class="tag no">не используется</span></td>
-      <td>Публикует страницы и отчёты на claude.ai.</td>
-      <td>Можно публиковать отчёт о прогоне как страницу, если понадобится делиться им.</td></tr>
-  <tr><td>easel</td><td><span class="tag no">не используется</span></td>
-      <td>Графики в ответах.</td><td>Подошёл бы для динамики писем и ответов по неделям.</td></tr>
-  <tr><td>Gmail, Google Calendar,<br>Drive, Docs, Claude Docs</td><td><span class="tag no">не используется</span></td>
-      <td>Почта, календарь, файлы, документы аккаунта.</td>
-      <td>К боту не относятся. Теоретически календарь мог бы учитывать назначенные интервью — это
-          одна из открытых слабостей в <code>mistakes.md</code>.</td></tr>
-  <tr><td>Indeed</td><td><span class="tag no">не используется</span></td>
-      <td>Поиск вакансий на Indeed. Требует входа, не авторизован.</td>
-      <td>Мог бы стать вторым источником вакансий помимо LinkedIn. Решение за владельцем.</td></tr>
-  <tr><td>Higgsfield AI</td><td><span class="tag no">не используется</span></td>
-      <td>Генерация изображений и видео. Не авторизован.</td><td>К боту не относится.</td></tr>
-  <tr><td>claude-code-remote</td><td><span class="tag no">не используется</span></td>
-      <td>Читает события облачных сессий Claude Code.</td><td>Облачных сессий у проекта нет.</td></tr>
-</table>
-
-<h2>Субагенты</h2>
-<p class="note">Субагент — отдельный экземпляр агента под одну задачу. Своих субагентов
-(<code>.claude/agents/</code>) у репозитория нет; ниже встроенные типы. Ни один не запускался:
-все задачи проекта решались в основной сессии, а субагент стартует без контекста и стоит дороже.</p>
-<table>
-  <tr><th>Тип</th><th>Статус</th><th>Что делает</th><th>Когда пригодится</th></tr>
-  <tr><td>Explore</td><td><span class="tag no">не используется</span></td>
-      <td>Быстрый поиск по множеству файлов, только чтение.</td>
-      <td>Проект небольшой (около десятка файлов), поиск идёт напрямую.</td></tr>
-  <tr><td>Plan</td><td><span class="tag no">не используется</span></td>
-      <td>Составляет план реализации.</td><td>Для крупной переделки, например второго источника
-          вакансий.</td></tr>
-  <tr><td>general-purpose, claude</td><td><span class="tag no">не используется</span></td>
-      <td>Универсальные агенты для многошаговых задач.</td><td>Если владелец попросит раздать
-          работу параллельно.</td></tr>
-  <tr><td>claude-code-guide</td><td><span class="tag no">не используется</span></td>
-      <td>Отвечает на вопросы о Claude Code, Agent SDK, Claude API.</td>
-      <td>Для вопросов о хуках и настройках.</td></tr>
-  <tr><td>web-fetch</td><td><span class="tag no">не используется</span></td>
-      <td>Читает веб-страницы.</td><td>Для чтения документации, не для LinkedIn.</td></tr>
-  <tr><td>statusline-setup</td><td><span class="tag no">не используется</span></td>
-      <td>Настраивает строку состояния Claude Code.</td><td>К боту не относится.</td></tr>
-</table>
-
-<h2>Чем агент реально работает в проекте</h2>
-<p>Встроенные инструменты Claude Code: команды в терминале (тесты, git, сухой прогон), чтение и
-точечная правка файлов, фоновое слежение за логом прогона с остановкой по завершении. Этого хватает,
-потому что вся работа с LinkedIn идёт через код бота, а не через агента.</p>
 
 </body>
 </html>
