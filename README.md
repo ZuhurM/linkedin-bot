@@ -68,9 +68,16 @@ Analyst, IT / Digital / Technical PM) убраны после ограничен
 
 ## ⚙️ Установка (один раз)
 
+Нужен Python 3.10 или новее (проверено на 3.12); на Python 3.9 установка не
+пройдёт. Бот проверялся только на macOS: ключ берётся из Связки ключей, текст
+письма вставляется через буфер обмена Mac. На других системах есть запасные
+пути (ключ из `config.py`, вставка без буфера), но они не проверены.
+Узнать версию Python: `python3 --version`; если старая — поставь новую
+(`brew install python@3.12`) и создай окружение ею.
+
 ```bash
-cd ~/Desktop/linkedin-bot
-python3 -m venv venv
+cd linkedin-bot
+python3.12 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium
