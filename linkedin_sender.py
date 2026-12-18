@@ -981,6 +981,60 @@ def _chat_recipient(frame: Frame) -> dict:
         return {}
 
 
+_COMPOSER_AUDIT_JS = """
+    (function(){ /*composer-audit*/
+        var n = document.querySelectorAll(
+            '.msg-form__contenteditable, div[contenteditable="true"][role="textbox"]').length;
+        // То же поле, в которое потом вставляется текст (insert_text_in_frame).
+        var area = document.querySelector(
+            '.msg-form__contenteditable, div[contenteditable="true"][role="textbox"], '
+            + 'div[contenteditable="true"]');
+        if (!area) return {n: n, target: false, overlay: false};
+        var overlay = !!(area.closest && area.closest(
+            '#msg-overlay, .msg-overlay-container, .msg-overlay-conversation-bubble, '
+            + '[class*="msg-overlay"]'));
+        return {n: n, target: true, overlay: overlay};
+    })()
+"""
+
+
+def _composer_audit(frame: Frame, page: Page = None) -> tuple:
+    """(одно ли поле ввода и не из оверлея ли оно, пояснение).
+
+    URN в адресе страницы говорит, какой тред открыт, но не то, в какое поле
+    ляжет текст: вставка и Send берут ПЕРВОЕ поле в документе. Если рядом
+    висит незакрытый чат из оверлея, первым может оказаться его поле, и
+    письмо с резюме уйдёт его владельцу. Поэтому пишем, только когда поле
+    ввода на странице одно (во всех фреймах) и оно не в оверлее.
+    """
+    frames = list(getattr(page, "frames", None) or []) if page else []
+    if frame not in frames:
+        frames.append(frame)
+    total = 0
+    target = None
+    for fr in frames:
+        try:
+            info = fr.evaluate(_COMPOSER_AUDIT_JS) or {}
+        except Exception:
+            if fr is frame:
+                return False, "не удалось проверить поле ввода"
+            continue
+        if not isinstance(info, dict) or "n" not in info:
+            if fr is frame:
+                return False, "не удалось проверить поле ввода"
+            continue
+        total += int(info.get("n") or 0)
+        if fr is frame:
+            target = info
+    if not target or not target.get("target"):
+        return False, "поле ввода не найдено"
+    if target.get("overlay"):
+        return False, "поле ввода принадлежит чату из оверлея, а не треду адресата"
+    if total != 1:
+        return False, f"на странице {total} полей ввода — какое чьё, не ясно"
+    return True, ""
+
+
 def _chat_belongs_to(frame: Frame, target_url: str, target_name: str,
                      page: Page = None, target_urns: set = None) -> tuple:
     """(совпадает ли чат с адресатом, пояснение).
@@ -988,8 +1042,22 @@ def _chat_belongs_to(frame: Frame, target_url: str, target_name: str,
     Критично: LinkedIn держит открытые чаты в оверлее внизу справа. Если
     предыдущий чат не закрылся, поле ввода нового «сообщения» может на самом
     деле принадлежать ЧУЖОЙ переписке — и письмо уйдёт не тому человеку.
-    Такое уже происходило, поэтому отправляем только при подтверждении.
+    Такое уже происходило, поэтому отправляем только при подтверждении:
+    чат должен быть адресата (_chat_identity), а поле, куда ляжет текст, —
+    единственным и не из оверлея (_composer_audit).
     """
+    ok, why = _chat_identity(frame, target_url, target_name, page, target_urns)
+    if not ok:
+        return ok, why
+    fine, problem = _composer_audit(frame, page)
+    if not fine:
+        return False, problem
+    return ok, why
+
+
+def _chat_identity(frame: Frame, target_url: str, target_name: str,
+                   page: Page = None, target_urns: set = None) -> tuple:
+    """(чей тред открыт — адресата ли, пояснение); поле ввода не проверяет."""
     # Клик по Message уводит на ОТДЕЛЬНУЮ страницу треда, а не открывает
     # оверлей. Там слева список всех переписок, и поиск ссылки на профиль
     # рядом с полем ввода цепляет чужой диалог из этого списка — из-за чего

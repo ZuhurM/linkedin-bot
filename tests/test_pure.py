@@ -29,10 +29,13 @@ from config import (matches_direction, is_peer_level, matches_peer_profile,   # 
 class _FrameStub:
     """Подменяет фрейм чата: отдаёт заранее заданный текст шапки."""
 
-    def __init__(self, text, links=()):
+    def __init__(self, text, links=(), composers=1, overlay=False, target=True):
         self._d = {"links": list(links), "text": text}
+        self._audit = {"n": composers, "target": target, "overlay": overlay}
 
-    def evaluate(self, *_):
+    def evaluate(self, script="", *_):
+        if "composer-audit" in script:
+            return self._audit
         return self._d
 
 
@@ -83,6 +86,47 @@ class NameMatching(unittest.TestCase):
         ok, why = ls._chat_belongs_to(_FrameStub("x"), "https://www.linkedin.com/in/x/",
                                       "X", page=PageStub(), target_urns={"ACoAAother"})
         self.assertFalse(ok)
+
+    def test_urn_match_is_not_enough_without_own_composer(self):
+        """URN треда совпал, но текст лёг бы в чужое поле — не отправляем."""
+        url = "https://www.linkedin.com/messaging/compose/?recipient=ACoAAabc"
+
+        class PageStub:
+            def __init__(self, frames=()):
+                self.url = url
+                self.frames = list(frames)
+
+        def check(frame, page):
+            return ls._chat_belongs_to(frame, "https://www.linkedin.com/in/x/", "X",
+                                       page=page, target_urns={"ACoAAabc"})
+
+        # поле, куда ляжет текст, — из оверлея незакрытого чужого чата
+        ok, why = check(_FrameStub("x", overlay=True), PageStub())
+        self.assertFalse(ok)
+        self.assertIn("оверлея", why)
+        # два поля ввода в одном фрейме: свой тред и чужой чат
+        ok, _ = check(_FrameStub("x", composers=2), PageStub())
+        self.assertFalse(ok)
+        # чужой чат с полем ввода в соседнем фрейме
+        main, other = _FrameStub("x"), _FrameStub("y")
+        ok, why = check(main, PageStub([main, other]))
+        self.assertFalse(ok)
+        self.assertIn("2 полей", why)
+        # поля нет вовсе
+        ok, _ = check(_FrameStub("x", composers=0, target=False), PageStub())
+        self.assertFalse(ok)
+        # фрейм не ответил на проверку — не рискуем
+        class Broken(_FrameStub):
+            def evaluate(self, script="", *_):
+                if "composer-audit" in script:
+                    raise RuntimeError("detached")
+                return self._d
+        ok, _ = check(Broken("x"), PageStub())
+        self.assertFalse(ok)
+        # единственное поле в треде адресата — отправка разрешена
+        main = _FrameStub("x")
+        ok, _ = check(main, PageStub([main]))
+        self.assertTrue(ok)
 
 
 class KnownConversationsTest(unittest.TestCase):
