@@ -16,6 +16,7 @@ bot.lock
 runs/
 dry_run_output.txt
 backups/
+mistakes.md
 
 # Окружение
 venv/
